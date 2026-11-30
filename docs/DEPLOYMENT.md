@@ -40,7 +40,7 @@ I won't guess these:
    | worker + beat | ~115 MB | 384 MB (two 25 MB-attachment sends at once peaked at ~350 MB) |
    | postgres | ~25 MB, growing to ~60–80 MB in use | 192 MB |
    | redis | ~5 MB | 64 MB |
-   | traefik | ~20 MB | 96 MB |
+   | traefik | ~20 MB in dev, ~90 MB on the VM | 192 MB |
 
    That is about 280 MB idle, on top of Postfix, Dovecot, MariaDB and Rspamd. Before deploying, send me
    `free -m` and `swapon --show`. If there is no swap, I suggest a 1 GB swapfile so a busy moment slows

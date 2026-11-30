@@ -62,7 +62,7 @@ services:
     networks:
       tmail: { ipv4_address: 172.30.0.2 }
     logging: *logging
-    deploy: { resources: { limits: { cpus: "0.5", memory: 96M } } }
+    deploy: { resources: { limits: { cpus: "0.5", memory: 192M } } }  # measured ~90 MB on the VM
 
   migrate:
     <<: *app
