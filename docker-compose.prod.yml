@@ -141,5 +141,6 @@ volumes:
 networks:
   tmail:
     # Fixed: Dovecot's master-user allow_nets (IMAP and 587 SASL) names this subnet, and the
-    # gateway is how containers reach the host's mail services.
-    ipam: { config: [{ subnet: 172.30.0.0/24, gateway: 172.30.0.1 }] }
+    # gateway is how containers reach the host's mail services. Automatic addresses come from .128-.255
+    # only, so Traefik's fixed 172.30.0.2 is never taken by a container that started first.
+    ipam: { config: [{ subnet: 172.30.0.0/24, gateway: 172.30.0.1, ip_range: 172.30.0.128/25 }] }
