@@ -1,0 +1,10 @@
+line-length = 120
+target-version = "py312"
+extend-exclude = ["alembic/versions"]
+
+[lint]
+select = ["E", "F", "I", "B", "UP", "S", "ASYNC"]
+ignore = ["S101", "B008", "S105", "S106"]  # asserts in tests, FastAPI Depends defaults, test passwords
+
+[lint.isort]
+known-first-party = ["app", "tests"]

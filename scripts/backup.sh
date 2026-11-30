@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016  # $VARS in single quotes expand inside the container, on purpose
 # Backs up TMail's own PostgreSQL database (accounts, sessions, audit log, contacts, send queue).
 # Mail itself (Maildir + MariaDB `mailserver`) is NOT TMail's data: keep your existing server backups for it.
 #

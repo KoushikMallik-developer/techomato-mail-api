@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      # The same stack as local development: real Dovecot 2.3.21, MariaDB with the production grants, and
+      # Mailpit catching every message. Nothing is sent anywhere.
+      - name: Start test services
+        run: |
+          cp .env.example .env
+          docker compose build api dovecot-test
+          docker compose up -d --wait postgres redis mariadb-dev dovecot-test mailpit
+
+      - name: Lint
+        run: docker compose run --rm --no-deps -T api ruff check --no-cache app tests
+
+      - name: Tests
+        run: docker compose run --rm --no-deps -T api pytest -q -p no:cacheprovider
+
+      - name: Dependency audit
+        run: docker compose run --rm --no-deps -T api pip-audit -r requirements.txt --progress-spinner off
+
+      - name: Production image builds
+        run: docker build --target prod -t tmail-api:ci .
+
+      - name: Production compose is valid
+        run: |
+          sed 's/<[^>]*>/ci-placeholder-0123456789abcdefghijklmnopqrstuvwxyz/g' .env.production.example > .env.production
+          docker compose -f docker-compose.prod.yml --env-file .env.production config -q
+
+      - name: Service logs on failure
+        if: failure()
+        run: docker compose logs --tail=200 dovecot-test mariadb-dev

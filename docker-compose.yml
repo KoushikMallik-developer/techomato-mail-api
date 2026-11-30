@@ -1,0 +1,134 @@
+# Development stack. Production: docker-compose.prod.yml — see docs/DEPLOYMENT.md.
+name: tmail
+
+x-app: &app
+  build: { context: ., target: dev }
+  env_file: .env
+  volumes: [".:/app"]
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+    mariadb-dev: { condition: service_healthy }
+    dovecot-dev: { condition: service_healthy }
+    dovecot-test: { condition: service_healthy }
+  extra_hosts: ["host.docker.internal:host-gateway"]  # path to host Postfix/Dovecot/MariaDB
+  restart: unless-stopped
+  networks: [tmail]
+  logging: &logging { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+
+services:
+  api:
+    <<: *app
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+    ports: ["127.0.0.1:8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/live', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    deploy: { resources: { limits: { cpus: "1.0", memory: 512M } } }
+
+  worker:
+    <<: *app
+    # Same shape as production: one process, two threads, beat built in.
+    command: celery -A app.worker.celery_app worker -B --schedule=/tmp/celerybeat-schedule --pool=threads --concurrency=2 --loglevel=INFO
+    deploy: { resources: { limits: { cpus: "0.5", memory: 384M } } }
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-tmail}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-tmail}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/10-test-db.sql:ro
+    ports: ["127.0.0.1:5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    networks: [tmail]
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    networks: [tmail]
+    logging: *logging
+
+  # DEV/TEST ONLY stand-in for the production `mailserver` DB (same schema, same grants).
+  # Production never runs this: the API reaches the host's existing MariaDB over its unix socket.
+  mariadb-dev:
+    image: mariadb:11.4
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MARIADB_DEV_ROOT_PASSWORD:-tmail-dev-root}
+    volumes:
+      - mariadbdata:/var/lib/mysql
+      - ./docker/mariadb-dev-init.sql:/docker-entrypoint-initdb.d/10-mailserver.sql:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    networks: [tmail]
+    logging: *logging
+
+  # DEV/TEST ONLY stand-ins for the host Dovecot (Ubuntu 24.04 / Dovecot 2.3.21, production auth config
+  # plus the proposed master user). dovecot-dev serves `mailserver`, dovecot-test serves `mailserver_test`.
+  dovecot-dev: &dovecot
+    build: docker/dovecot-dev
+    environment: &dovecot-env
+      MAIL_DB: mailserver
+      DB_PASSWORD: tmail-dev-dovecot
+      MASTER_USER: ${DOVECOT_MASTER_USER:-tmail-master}
+      MASTER_PASSWORD: ${DOVECOT_MASTER_PASSWORD:?set DOVECOT_MASTER_PASSWORD in .env}
+      MASTER_NETS: 172.30.0.0/24
+    volumes: [vmail:/var/vmail]
+    depends_on: { mariadb-dev: { condition: service_healthy } }
+    healthcheck:
+      test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/143"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    networks: [tmail]
+    logging: *logging
+
+  dovecot-test:
+    <<: *dovecot
+    environment:
+      <<: *dovecot-env
+      MAIL_DB: mailserver_test
+    volumes: []
+    tmpfs: ["/var/vmail:uid=5000,gid=5000"]
+
+  # Catches every system email in development — nothing leaves the machine. UI: http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:v1.21
+    ports: ["127.0.0.1:8025:8025"]
+    environment:  # accept any SMTP login, so the API's AUTH step (production 587) runs in dev and tests
+      MP_SMTP_AUTH_ACCEPT_ANY: "true"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "true"
+    networks: [tmail]
+
+volumes:
+  pgdata:
+  redisdata:
+  mariadbdata:
+  vmail:
+
+networks:
+  tmail:
+    # Fixed so Dovecot's master-user allow_nets can name it (same subnet proposed for production).
+    ipam: { config: [{ subnet: 172.30.0.0/24 }] }

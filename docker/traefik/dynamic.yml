@@ -1,0 +1,52 @@
+# Traefik dynamic config (file provider). API_DOMAIN comes from the Traefik container's environment.
+http:
+  routers:
+    tmail-api:
+      rule: 'Host(`{{ env "API_DOMAIN" }}`) && PathPrefix(`/api/`)'
+      entryPoints: [websecure]
+      service: tmail-api
+      middlewares: [body-limit]
+      tls:
+        certResolver: le
+    # The buffering middleware breaks WebSocket upgrades, so /ws gets its own router without it.
+    tmail-ws:
+      rule: 'Host(`{{ env "API_DOMAIN" }}`) && Path(`/api/v1/ws`)'
+      priority: 100
+      entryPoints: [websecure]
+      service: tmail-api
+      tls:
+        certResolver: le
+    # Readiness touches every backend and names them; keep it off the internet (403). Probe it from inside.
+    tmail-ready:
+      rule: 'Host(`{{ env "API_DOMAIN" }}`) && Path(`/api/v1/health/ready`)'
+      priority: 100
+      entryPoints: [websecure]
+      service: tmail-api
+      middlewares: [internal-only]
+      tls:
+        certResolver: le
+
+  middlewares:
+    internal-only:
+      ipAllowList:
+        sourceRange: ["127.0.0.1/32"]
+    body-limit:
+      buffering:
+        maxRequestBodyBytes: 31457280  # 30 MB: the API's 25 MB attachment limit plus JSON overhead
+        memRequestBodyBytes: 2097152
+
+  services:
+    tmail-api:
+      loadBalancer:
+        servers:
+          - url: "http://api:8000"
+        healthCheck:
+          path: /api/v1/health/live
+          interval: 15s
+          timeout: 3s
+
+tls:
+  options:
+    default:
+      minVersion: VersionTLS12
+      sniStrict: true

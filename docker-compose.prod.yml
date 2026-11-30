@@ -1,0 +1,145 @@
+# Production stack on the mail server (Ubuntu 24.04). See docs/DEPLOYMENT.md.
+#
+#   docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+#
+# Runs ONLY TMail's own services. Postfix, Dovecot, Rspamd and MariaDB stay on the host, untouched:
+# - Dovecot IMAP (993) and Postfix submission (587) are reached at mail.techomato.com, which
+#   resolves to this network's gateway (the host) so the existing certificate verifies.
+# - MariaDB is reached over its unix socket (the /run/mysqld directory is mounted read-only). Its TCP port
+#   is never needed or exposed.
+# Nothing but Traefik publishes a port. Postgres and Redis are reachable only inside this network.
+name: tmail
+
+x-app: &app
+  build: { context: ., target: prod }
+  image: tmail-api:${TMAIL_VERSION:-latest}
+  env_file: .env.production
+  environment:
+    FORWARDED_ALLOW_IPS: 172.30.0.2  # trust X-Forwarded-For only from Traefik
+  extra_hosts: ["mail.techomato.com:172.30.0.1"]
+  volumes: ["/run/mysqld:/run/mysqld:ro"]
+  read_only: true
+  tmpfs: ["/tmp"]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  restart: unless-stopped
+  networks: [tmail]
+  logging: &logging { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+
+services:
+  traefik:
+    image: traefik:v3.1.6
+    command:
+      # 443 only: certbot on the host renews the mail certificate in standalone mode and needs port 80 free.
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.websecure.http.tls.certresolver=le
+      # TLS-ALPN on 443: issuance and renewal never need port 80 (see the certbot note in DEPLOYMENT.md)
+      - --certificatesresolvers.le.acme.tlschallenge=true
+      - --certificatesresolvers.le.acme.email=${ACME_EMAIL:?set ACME_EMAIL}
+      - --certificatesresolvers.le.acme.storage=/letsencrypt/acme.json
+      # File provider only: Traefik gets no access to the Docker socket.
+      - --providers.file.filename=/etc/traefik/dynamic.yml
+      - --providers.file.watch=false
+      - --accesslog=true
+      - --accesslog.fields.headers.defaultmode=drop
+      - --log.level=INFO
+      - --ping=true
+      - --global.sendanonymoususage=false
+      - --global.checknewversion=false
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN}
+    ports: ["443:443"]
+    volumes:
+      - ./docker/traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
+      - letsencrypt:/letsencrypt
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    networks:
+      tmail: { ipv4_address: 172.30.0.2 }
+    logging: *logging
+    deploy: { resources: { limits: { cpus: "0.5", memory: 96M } } }
+
+  migrate:
+    <<: *app
+    command: alembic upgrade head
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *app
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/live', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy: { resources: { limits: { cpus: "1.0", memory: 320M } } }  # uploads peak ~210 MB
+
+  worker:
+    <<: *app
+    # One process for 1 GB RAM: two threads (tasks are I/O-bound) and the beat scheduler built in (-B).
+    # Run exactly one worker container, or the schedule fires twice.
+    command: celery -A app.worker.celery_app worker -B --schedule=/tmp/celerybeat-schedule --pool=threads --concurrency=2 --loglevel=INFO
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    deploy: { resources: { limits: { cpus: "0.75", memory: 384M } } }
+
+  postgres:
+    image: postgres:16.6-alpine
+    # Sized for a 1 GB VM shared with the mail server. TMail's data is small (users, sessions, queued sends).
+    command: >-
+      postgres -c shared_buffers=32MB -c effective_cache_size=128MB -c work_mem=2MB
+      -c maintenance_work_mem=16MB -c max_connections=25 -c autovacuum_max_workers=1
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-tmail}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-tmail}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    networks: [tmail]
+    logging: *logging
+    deploy: { resources: { limits: { cpus: "1.0", memory: 192M } } }
+
+  redis:
+    image: redis:7.4-alpine
+    # Password-protected even though it is network-internal; AOF so queued sends survive a restart.
+    command: sh -c 'exec redis-server --appendonly yes --maxmemory 32mb --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"'
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    networks: [tmail]
+    logging: *logging
+    deploy: { resources: { limits: { cpus: "0.5", memory: 64M } } }
+
+volumes:
+  pgdata:
+  redisdata:
+  letsencrypt:
+
+networks:
+  tmail:
+    # Fixed: Dovecot's master-user allow_nets (IMAP and 587 SASL) names this subnet, and the
+    # gateway is how containers reach the host's mail services.
+    ipam: { config: [{ subnet: 172.30.0.0/24, gateway: 172.30.0.1 }] }

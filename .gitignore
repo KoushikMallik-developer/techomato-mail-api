@@ -221,3 +221,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Real configuration: never commit (examples are fine)
+.env.*
+!.env.example
+!.env.production.example
