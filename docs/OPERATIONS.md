@@ -63,7 +63,13 @@ Migrations run automatically (the `migrate` service). To pick up base-image secu
 
 ## Who can sign up
 
-`REGISTRATION_MODE` in `.env.production`, then `tm up -d`:
+**Admin console → Invites → "Invite-only sign-up"** switches between `invite` and `open` (super admins
+only; the change is audited and takes effect at once). `REGISTRATION_MODE` in `.env.production` is the
+starting value until the switch is first used. `closed` in `.env.production` (then `tm up -d`) always
+wins over the switch: it is the emergency stop.
+
+While open there is no CAPTCHA, so each IP can sign up `REGISTER_RATE_LIMIT` times per **day**, and at
+most 20 accounts per hour are created site-wide.
 
 | Mode | Effect |
 |---|---|

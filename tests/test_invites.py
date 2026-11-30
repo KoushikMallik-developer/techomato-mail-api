@@ -138,3 +138,43 @@ async def test_only_admins_manage_invites(client: AsyncClient, outbox: FakeOutbo
     await sign_in(client, "plain")
     assert (await client.post("/api/v1/admin/invites", json={})).status_code == 403
     assert (await client.get("/api/v1/admin/invites")).status_code == 403
+
+
+async def test_super_admin_switches_signup_between_invite_and_open(client: AsyncClient, anon: AsyncClient,
+                                                                   outbox: FakeOutbox) -> None:
+    await make_user(client, outbox, "chief", role="super_admin")
+    await sign_in(client, "chief")
+    set_mode("invite")  # what .env says
+    assert (await anon.post("/api/v1/auth/register", json=signup("ana"))).json()["error"]["code"] == "invite_invalid"
+
+    assert (await client.put("/api/v1/admin/registration", json={"mode": "open"})).json() == {"mode": "open"}
+    assert (await anon.get("/api/v1/auth/registration")).json()["mode"] == "open"
+    assert (await client.get("/api/v1/admin/invites")).json()["mode"] == "open"
+    assert (await anon.post("/api/v1/auth/register", json=signup("ana"))).status_code == 201
+
+    await client.put("/api/v1/admin/registration", json={"mode": "invite"})
+    assert (await anon.post("/api/v1/auth/register", json=signup("bea"))).json()["error"]["code"] == "invite_invalid"
+    assert (await client.put("/api/v1/admin/registration", json={"mode": "closed"})).status_code == 422
+    await client.put("/api/v1/admin/registration", json={"mode": "open"})
+    set_mode("closed")  # the .env emergency stop beats the console
+    r = await anon.post("/api/v1/auth/register", json=signup("cyd"))
+    assert r.json()["error"]["code"] == "registration_closed"
+    assert (await client.get("/api/v1/admin/invites")).json()["mode"] == "closed"
+    audit = (await client.get("/api/v1/admin/audit", params={"action": "admin.registration_mode_changed"})).json()
+    assert [(e["meta"]["old"], e["meta"]["new"]) for e in audit["items"]] == [  # newest first
+        ("invite", "open"), ("open", "invite"), ("invite", "open")]
+
+
+async def test_only_super_admins_switch_signup(client: AsyncClient, outbox: FakeOutbox) -> None:
+    await admin(client, outbox)  # a plain admin
+    assert (await client.put("/api/v1/admin/registration", json={"mode": "open"})).status_code == 403
+
+
+async def test_open_signup_has_a_site_wide_hourly_cap(anon: AsyncClient, client: AsyncClient,
+                                                      outbox: FakeOutbox, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.services.auth.OPEN_SIGNUPS_PER_HOUR", 1)
+    await make_user(client, outbox, "taken")  # open mode (the test default): uses up the one slot
+    r = await anon.post("/api/v1/auth/register", json=signup("taken"))
+    assert r.status_code == 409  # a failed attempt doesn't count...
+    r = await anon.post("/api/v1/auth/register", json=signup("ana"))
+    assert r.status_code == 429  # ...but the cap is reached: only one new account per hour here

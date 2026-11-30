@@ -23,7 +23,7 @@ can only be checked on the real server is listed in [Not verified](#not-verified
 
 ### Passwords and accounts
 * Argon2id for TMail passwords. The mailbox password is stored only as Dovecot SHA512-CRYPT. No plaintext passwords anywhere, in either database. *Tested.*
-* Login rate limits per IP and per account (5 failures per 15 min). Limits on registration, availability checks, forgotten-password and verification-resend. No CAPTCHA: sign-up needs an invite, and production refuses `REGISTRATION_MODE=open`. *Tested.*
+* Login rate limits per IP and per account (5 failures per 15 min). Limits on registration, availability checks, forgotten-password and verification-resend. No CAPTCHA. Production starts invite-only (it refuses `REGISTRATION_MODE=open` in .env); a super admin can open sign-up from the Admin console, which is audited, and while open each IP gets `REGISTER_RATE_LIMIT` sign-ups per day and the site at most 20 per hour. `closed` in .env always wins. *Tested.*
 * Sign-up is invite-only by default (`REGISTRATION_MODE`). Invites are single-use, expire, and can
   be revoked, and only their SHA-256 is stored. The invite is locked while the account is created,
   so two people can't share one link, and a failed sign-up doesn't use it up. `closed` stops all sign-ups. *Tested.*

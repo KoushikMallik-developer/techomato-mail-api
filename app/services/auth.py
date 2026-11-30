@@ -24,6 +24,7 @@ from app.db.base import utcnow
 from app.models import MailboxStatus, Role, TokenPurpose, User, UserProfile, UserSession, UserStatus
 from app.provisioning.directory import MailboxDirectory
 from app.provisioning.hashing import mailbox_password_hash, verify_mailbox_hash
+from app.repositories import site_settings
 from app.repositories.audit import AuditRepository
 from app.repositories.invites import InviteRepository
 from app.repositories.sessions import SessionRepository
@@ -35,6 +36,7 @@ from app.services.notifications import EmailOutbox
 
 log = logging.getLogger(__name__)
 LOGIN_WINDOW = 900  # seconds
+OPEN_SIGNUPS_PER_HOUR = 20  # site-wide while sign-up is open: there is no CAPTCHA
 
 
 @dataclass(frozen=True)
@@ -85,8 +87,15 @@ class AuthService:
         username = normalize_username(raw_username)
         return username, await self.username_unavailable_reason(username)
 
+    async def registration_mode(self) -> str:
+        """The Admin console's choice, else REGISTRATION_MODE from .env. closed in .env always wins: it is the
+        emergency stop during an abuse incident."""
+        if self.settings.registration_mode == "closed":
+            return "closed"
+        return await site_settings.get(self.db, site_settings.REGISTRATION_MODE, self.settings.registration_mode)
+
     async def registration_status(self, invite_token: str | None, client: Client) -> tuple[str, bool | None]:
-        mode = self.settings.registration_mode
+        mode = await self.registration_mode()
         if mode != "invite" or invite_token is None:
             return mode, None
         await rate_limit.hit(self.redis, f"avail:{client.ip}", 60, 60)  # same budget as the availability check
@@ -94,10 +103,13 @@ class AuthService:
 
     async def register(self, data: RegisterIn, client: Client) -> User:
         await rate_limit.hit(self.redis, f"register:{client.ip}", self.settings.register_rate_limit, 3600)
-        if self.settings.registration_mode == "closed":
+        mode = await self.registration_mode()
+        if mode == "closed":
             raise Forbidden("Sign-up is closed.", code="registration_closed")
+        if mode == "open":  # no CAPTCHA, so the per-IP limit becomes per day instead of per hour
+            await rate_limit.hit(self.redis, f"register:open:{client.ip}", self.settings.register_rate_limit, 86400)
         invite = None
-        if self.settings.registration_mode == "invite":
+        if mode == "invite":
             # Locked until commit, so two sign-ups can't share one invite.
             invite = await self.invites.usable(data.invite_token, lock=True)
             if invite is None:
@@ -109,6 +121,8 @@ class AuthService:
         in_use = await self.users.count_by_recovery_email(data.recovery_email)
         if in_use >= self.settings.max_accounts_per_recovery_email:
             raise Conflict("This recovery email is already used by another account.", code="recovery_email_limit")
+        if mode == "open":  # counted only for sign-ups that would succeed, so typos don't use it up
+            await rate_limit.hit(self.redis, "register:open:all", OPEN_SIGNUPS_PER_HOUR, 3600)
 
         user = User(username=data.username, email=self.address_for(data.username),
                     password_hash="", full_name=data.full_name,

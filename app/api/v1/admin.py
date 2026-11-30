@@ -14,6 +14,7 @@ from app.api.deps import DB, ClientDep, JobsDep, Principal, SettingsDep, require
 from app.core.errors import Conflict, Forbidden, NotFound
 from app.db.base import utcnow
 from app.models import AuditLog, Invite, MailboxStatus, OutgoingMessage, Role, SendStatus, User, UserSession, UserStatus
+from app.repositories import site_settings
 from app.repositories.audit import AuditRepository
 from app.repositories.invites import InviteRepository, invite_state
 from app.repositories.sessions import SessionRepository
@@ -21,6 +22,7 @@ from app.repositories.users import UserRepository
 from app.schemas.user import UserListOut, UserOut
 
 AdminDep = Annotated[Principal, Depends(require_role(Role.ADMIN, Role.SUPER_ADMIN))]
+SuperAdminDep = Annotated[Principal, Depends(require_role(Role.SUPER_ADMIN))]
 router = APIRouter(prefix="/admin", tags=["admin"],
                    dependencies=[Depends(require_role(Role.ADMIN, Role.SUPER_ADMIN))])
 
@@ -307,7 +309,25 @@ async def _invite_outs(db: DB, invites: Sequence[Invite]) -> list[InviteOut]:
 @router.get("/invites", response_model=InviteListOut)
 async def list_invites(db: DB, settings: SettingsDep) -> InviteListOut:
     invites = (await db.execute(select(Invite).order_by(Invite.created_at.desc()).limit(200))).scalars().all()
-    return InviteListOut(mode=settings.registration_mode, items=await _invite_outs(db, invites))
+    mode = "closed" if settings.registration_mode == "closed" else await site_settings.get(
+        db, site_settings.REGISTRATION_MODE, settings.registration_mode)
+    return InviteListOut(mode=mode, items=await _invite_outs(db, invites))
+
+
+class RegistrationIn(BaseModel):
+    mode: Literal["open", "invite"]
+
+
+@router.put("/registration")
+async def set_registration_mode(body: RegistrationIn, admin: SuperAdminDep, db: DB, settings: SettingsDep,
+                                client: ClientDep) -> dict[str, str]:
+    """Switches sign-up between open and invite-only. Overrides REGISTRATION_MODE until changed again."""
+    old = await site_settings.get(db, site_settings.REGISTRATION_MODE, settings.registration_mode)
+    await site_settings.put(db, site_settings.REGISTRATION_MODE, body.mode)
+    AuditRepository(db).record("admin.registration_mode_changed", actor=admin.user.id, ip=client.ip,
+                               user_agent=client.user_agent, old=old, new=body.mode)
+    await db.commit()
+    return {"mode": body.mode}
 
 
 @router.post("/invites", response_model=InviteCreatedOut, status_code=status.HTTP_201_CREATED)
