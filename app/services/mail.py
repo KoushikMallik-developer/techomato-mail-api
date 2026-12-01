@@ -177,29 +177,49 @@ def set_flags(conn: imaplib.IMAP4, folder: str, uids: list[int], seen: bool | No
             _ok(typ, data, "STORE")
 
 
-def move(conn: imaplib.IMAP4, folder: str, uids: list[int], target: str) -> None:
+def _expand_uid_set(text: str) -> list[int]:
+    out: list[int] = []
+    for part in text.split(","):
+        lo, _, hi = part.partition(":")
+        a, b = int(lo), int(hi or lo)
+        out.extend(range(min(a, b), max(a, b) + 1))
+    return out
+
+
+def _uid_move(conn: imaplib.IMAP4, uids: list[int], target: str) -> list[int]:
+    """UID MOVE, returning the messages' new UIDs in `target` (UIDPLUS COPYUID), or [] if the server doesn't say."""
+    conn.untagged_responses.pop("COPYUID", None)  # drop any stale code from an earlier command
+    typ, data = conn.uid("MOVE", _uid_set(uids), mailbox_arg(target))
+    _ok(typ, data, "MOVE")
+    new: list[int] = []
+    for code in conn.untagged_responses.pop("COPYUID", []):  # b"<uidvalidity> <source set> <target set>"
+        fields = (code.decode() if isinstance(code, bytes) else str(code)).split()
+        if len(fields) == 3:
+            new.extend(_expand_uid_set(fields[2]))
+    return new
+
+
+def move(conn: imaplib.IMAP4, folder: str, uids: list[int], target: str) -> list[int]:
+    """Returns the new UIDs in `target`, so the move can be undone."""
     if target == folder:
-        return
+        return []
     if target not in {f["name"] for f in list_folders(conn, with_counts=False)}:
         raise NotFound("That folder doesn't exist.", code="folder_not_found")
     _select(conn, folder, readonly=False)
-    typ, data = conn.uid("MOVE", _uid_set(uids), mailbox_arg(target))
-    _ok(typ, data, "MOVE")
+    return _uid_move(conn, uids, target)
 
 
-def delete(conn: imaplib.IMAP4, folder: str, uids: list[int]) -> str:
-    """Moves to Trash; in Trash itself, deletes permanently. Returns "trashed" or "deleted"."""
+def delete(conn: imaplib.IMAP4, folder: str, uids: list[int]) -> dict[str, Any]:
+    """Moves to Trash; in Trash itself, deletes permanently. When trashed, also says where Undo moves them back from."""
     trash = next((f["name"] for f in list_folders(conn, with_counts=False) if f["role"] == "trash"), None)
     _select(conn, folder, readonly=False)
     if trash and folder != trash:
-        typ, data = conn.uid("MOVE", _uid_set(uids), mailbox_arg(trash))
-        _ok(typ, data, "MOVE")
-        return "trashed"
+        return {"result": "trashed", "folder": trash, "uids": _uid_move(conn, uids, trash)}
     typ, data = conn.uid("STORE", _uid_set(uids), "+FLAGS.SILENT", "(\\Deleted)")
     _ok(typ, data, "STORE")
     typ, data = conn.uid("EXPUNGE", _uid_set(uids))  # UID EXPUNGE: only these, never others marked \Deleted
     _ok(typ, data, "EXPUNGE")
-    return "deleted"
+    return {"result": "deleted", "folder": None, "uids": []}
 
 
 def append(conn: imaplib.IMAP4, folder: str, raw: bytes, flags: str) -> int | None:
@@ -314,10 +334,10 @@ class MailService:
     async def set_flags(self, folder: str, uids: list[int], seen: bool | None, flagged: bool | None) -> None:
         await self._run(set_flags, folder, uids, seen, flagged)
 
-    async def move(self, folder: str, uids: list[int], target: str) -> None:
-        await self._run(move, folder, uids, target)
+    async def move(self, folder: str, uids: list[int], target: str) -> list[int]:
+        return await self._run(move, folder, uids, target)
 
-    async def delete(self, folder: str, uids: list[int]) -> str:
+    async def delete(self, folder: str, uids: list[int]) -> dict[str, Any]:
         return await self._run(delete, folder, uids)
 
     async def create_folder(self, name: str) -> None:

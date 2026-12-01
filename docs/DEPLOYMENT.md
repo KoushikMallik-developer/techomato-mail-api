@@ -95,7 +95,7 @@ sudo docker compose -f docker-compose.prod.yml exec api python -c \
 
 Then, in the browser:
 
-1. Sign up with a test account.
+1. In Admin → Users, create a test account and open the setup link it emails to the recovery address.
 2. Its mailbox should reach "ready" within about 30 s. Check with `doveadm user <name>@techomato.com`.
 3. Send a message to an external address and to an existing `@techomato.com` mailbox.
 4. On the server, `journalctl -u postfix | grep 'tmail-master'` shows the SASL login; the same queue

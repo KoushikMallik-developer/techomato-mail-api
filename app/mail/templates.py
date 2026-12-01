@@ -77,7 +77,7 @@ def _sig_lines(name: str, role: str, contact: str) -> str:
 def _signature(safe: dict[str, str]) -> str:
     """A person's signature (the launch letter)."""
     email = f'<a href="mailto:{safe["email"]}" style="{LINK}">{safe["email"]}</a>'
-    return _sig(_sig_lines(safe["name"], "Founder and Tech Admin, Techomato", email))
+    return _sig(_sig_lines(safe["name"], "Founder and Tech Admin<br>Techomato", email))
 
 
 def _team_signature(app: str, host: str) -> str:
@@ -188,7 +188,7 @@ def render(template: str, context: dict[str, Any]) -> tuple[str, str, str]:
     app_url = context.get("app_url") or get_settings().frontend_url
     context = {**context, "app_link": app_url}
     if template == "launch":
-        text = (body_t.format(**context) + f"\n\n--\n{context['name']}\nFounder and Tech Admin, Techomato\n"
+        text = (body_t.format(**context) + f"\n\n--\n{context['name']}\nFounder and Tech Admin\nTechomato\n"
                 f"{context['email']} · techomato.com")
     else:
         text = (body_t.format(**context) + f"\n\n--\nThe TMail Team, Techomato\n"

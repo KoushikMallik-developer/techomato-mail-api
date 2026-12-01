@@ -189,14 +189,21 @@ async def test_archive_delete_and_delete_forever(client: AsyncClient, mailbox: s
     append(mailbox, "INBOX", make("bin"))
     keep, binned = [m["uid"] for m in (await page(client))["messages"]][::-1]
     r = await client.post("/api/v1/mail/messages/move", json={"folder": "INBOX", "uids": [keep], "to": "Archive"})
-    assert r.status_code == 204
+    archived = (await page(client, "Archive"))["messages"]
+    assert [m["subject"] for m in archived] == ["keep"]
+    assert r.json() == {"uids": [archived[0]["uid"]]}  # the new UID, so Undo can move it back
     r = await client.post("/api/v1/mail/messages/delete", json={"folder": "INBOX", "uids": [binned]})
-    assert r.json() == {"result": "trashed"}
+    trash_uid = (await page(client, "Trash"))["messages"][0]["uid"]
+    assert r.json() == {"result": "trashed", "folder": "Trash", "uids": [trash_uid]}
     assert (await page(client))["total"] == 0
-    assert [m["subject"] for m in (await page(client, "Archive"))["messages"]] == ["keep"]
+    # Undo: move the reported UID back, and it is in the Inbox again
+    await client.post("/api/v1/mail/messages/move", json={"folder": "Trash", "uids": [trash_uid], "to": "INBOX"})
+    back = (await page(client))["messages"]
+    assert [m["subject"] for m in back] == ["bin"]
+    await client.post("/api/v1/mail/messages/delete", json={"folder": "INBOX", "uids": [back[0]["uid"]]})
     trash_uid = (await page(client, "Trash"))["messages"][0]["uid"]
     r = await client.post("/api/v1/mail/messages/delete", json={"folder": "Trash", "uids": [trash_uid]})
-    assert r.json() == {"result": "deleted"}
+    assert r.json() == {"result": "deleted", "folder": None, "uids": []}
     assert (await page(client, "Trash"))["total"] == 0
 
 
@@ -261,3 +268,10 @@ async def test_mailbox_is_derived_from_session_only(client: AsyncClient, mailbox
     r = await client.get("/api/v1/mail/messages", params={"folder": "INBOX"})
     # mallory has no mailbox in Dovecot: the API must fail rather than read anyone else's
     assert r.status_code == 503
+
+
+def test_expand_uid_set_reads_ranges_and_lists() -> None:
+    from app.services.mail import _expand_uid_set  # noqa: PLC0415
+
+    assert _expand_uid_set("5:7,9") == [5, 6, 7, 9]
+    assert _expand_uid_set("9:7") == [7, 8, 9]  # servers may send ranges high-to-low

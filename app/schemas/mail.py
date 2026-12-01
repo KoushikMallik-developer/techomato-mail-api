@@ -79,5 +79,11 @@ class MoveIn(SelectionIn):
     to: FolderName
 
 
+class MoveOut(BaseModel):
+    uids: list[int]  # the messages' new UIDs in the target folder, for Undo; empty if the server didn't report them
+
+
 class DeleteOut(BaseModel):
     result: Literal["trashed", "deleted"]
+    folder: str | None  # Trash, when trashed: where Undo moves the messages back from
+    uids: list[int]

@@ -5,7 +5,17 @@ from fastapi import APIRouter, Depends, Path, Query, Response, status
 
 from app.api.deps import PrincipalDep
 from app.imap.pool import ImapPool, get_imap_pool
-from app.schemas.mail import DeleteOut, FlagsIn, FolderName, FoldersOut, MessageDetail, MessagePage, MoveIn, SelectionIn
+from app.schemas.mail import (
+    DeleteOut,
+    FlagsIn,
+    FolderName,
+    FoldersOut,
+    MessageDetail,
+    MessagePage,
+    MoveIn,
+    MoveOut,
+    SelectionIn,
+)
 from app.services.mail import MailService
 
 router = APIRouter(prefix="/mail", tags=["mail"])
@@ -50,12 +60,11 @@ async def set_flags(body: FlagsIn, mail: Mail) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/messages/move", status_code=status.HTTP_204_NO_CONTENT)
-async def move(body: MoveIn, mail: Mail) -> Response:
-    await mail.move(body.folder, body.uids, body.to)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/messages/move", response_model=MoveOut)
+async def move(body: MoveIn, mail: Mail) -> dict:
+    return {"uids": await mail.move(body.folder, body.uids, body.to)}
 
 
 @router.post("/messages/delete", response_model=DeleteOut)
 async def delete(body: SelectionIn, mail: Mail) -> dict:
-    return {"result": await mail.delete(body.folder, body.uids)}
+    return await mail.delete(body.folder, body.uids)

@@ -40,7 +40,7 @@ def test_launch_letter_has_signature_and_sender() -> None:
            "app_url": "https://tmail.techomato.com"}
     subject, text, html = render("launch", ctx)
     assert subject == "Techomato Mail is live"
-    assert "Founder and Tech Admin, Techomato" in text and "https://tmail.techomato.com" in text
+    assert "Founder and Tech Admin\nTechomato\n" in text and "https://tmail.techomato.com" in text
     assert "support@techomato.com" in text and 'href="mailto:support@techomato.com"' in html
     assert "Koushik &lt;M&gt;" in html and "<M>" not in html  # escaped
     assert "/email/tmail-logo.png" in html and ">Open TMail" in html
@@ -62,7 +62,7 @@ async def test_preview_is_the_real_letter(client: AsyncClient, outbox: FakeOutbo
     body = (await client.get(URL + "/preview")).json()
     assert body["from"] == "Techomato Mail <no-reply@techomato.com>"
     assert body["reply_to"].endswith("@techomato.com") and body["subject"] == "Techomato Mail is live"
-    assert "Founder and Tech Admin, Techomato" in body["html"]
+    assert "Founder and Tech Admin<br>Techomato" in body["html"]
 
 
 async def test_launch_sends_are_capped_per_admin_per_day(client: AsyncClient, outbox: FakeOutbox) -> None:
