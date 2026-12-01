@@ -2,27 +2,29 @@
 admin, require super_admin. Nobody can change their own status or role. Every change is audited."""
 
 import uuid
-from collections.abc import Sequence
 from datetime import datetime, timedelta
+from email.utils import formataddr, parseaddr
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import func, select
 
-from app.api.deps import DB, ClientDep, JobsDep, Principal, SettingsDep, require_role
+from app.api.deps import DB, AuthServiceDep, ClientDep, JobsDep, Principal, RedisDep, require_role
+from app.core import rate_limit
+from app.core.config import get_settings
 from app.core.errors import Conflict, Forbidden, NotFound
 from app.db.base import utcnow
-from app.models import AuditLog, Invite, MailboxStatus, OutgoingMessage, Role, SendStatus, User, UserSession, UserStatus
-from app.repositories import site_settings
+from app.mail.templates import SENDER_NAME, render
+from app.models import AuditLog, MailboxStatus, OutgoingMessage, Role, SendStatus, User, UserSession, UserStatus
 from app.repositories.audit import AuditRepository
-from app.repositories.invites import InviteRepository, invite_state
 from app.repositories.sessions import SessionRepository
 from app.repositories.users import UserRepository
+from app.schemas.auth import CreateUserIn
 from app.schemas.user import UserListOut, UserOut
+from app.services.notifications import EmailOutbox, get_outbox
 
 AdminDep = Annotated[Principal, Depends(require_role(Role.ADMIN, Role.SUPER_ADMIN))]
-SuperAdminDep = Annotated[Principal, Depends(require_role(Role.SUPER_ADMIN))]
 router = APIRouter(prefix="/admin", tags=["admin"],
                    dependencies=[Depends(require_role(Role.ADMIN, Role.SUPER_ADMIN))])
 
@@ -116,6 +118,21 @@ class AdminUserUpdateIn(BaseModel):
     reason: str = Field("", max_length=255)
 
 
+@router.post("/users", response_model=AdminUserOut, status_code=status.HTTP_201_CREATED)
+async def create_user(body: CreateUserIn, admin: AdminDep, svc: AuthServiceDep, db: DB,
+                      client: ClientDep) -> AdminUserOut:
+    """Accounts exist only by an admin's hand. The employee gets a setup link at the recovery email."""
+    user = await svc.create_account(body, admin.user.id, client)
+    return await get_user(user.id, db)
+
+
+@router.post("/users/{user_id}/resend-setup", status_code=status.HTTP_204_NO_CONTENT)
+async def resend_setup(user_id: uuid.UUID, admin: AdminDep, svc: AuthServiceDep, db: DB,
+                       client: ClientDep) -> Response:
+    await svc.resend_setup(await _user(db, user_id), admin.user.id, client)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.patch("/users/{user_id}", response_model=AdminUserOut)
 async def update_user(user_id: uuid.UUID, body: AdminUserUpdateIn, admin: AdminDep, db: DB, jobs: JobsDep,
                       client: ClientDep) -> AdminUserOut:
@@ -196,6 +213,43 @@ async def revoke_sessions(user_id: uuid.UUID, admin: AdminDep, db: DB, client: C
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+LAUNCH_SENDS_PER_DAY = 5
+
+
+class LaunchEmailIn(BaseModel):
+    recipients: list[EmailStr] = Field(min_length=1, max_length=100)
+
+
+def _launch_context(admin: Principal) -> dict[str, str]:
+    return {"name": admin.user.full_name, "email": admin.user.email, "reply_to": admin.user.email,
+            "app_url": get_settings().frontend_url}
+
+
+@router.get("/announcements/launch/preview")
+async def preview_launch_email(admin: AdminDep) -> dict[str, str]:
+    """Exactly what recipients get, so the console never keeps its own copy of the letter."""
+    context = _launch_context(admin)
+    subject, _, html = render("launch", context)
+    return {"subject": subject, "html": html, "reply_to": context["reply_to"],
+            "from": formataddr((SENDER_NAME, parseaddr(get_settings().system_mail_from)[1]))}
+
+
+@router.post("/announcements/launch", status_code=status.HTTP_202_ACCEPTED)
+async def send_launch_email(body: LaunchEmailIn, admin: AdminDep, db: DB, client: ClientDep, redis: RedisDep,
+                            outbox: Annotated[EmailOutbox, Depends(get_outbox)]) -> dict[str, int]:
+    """The TMail launch letter, signed by this admin. One message per recipient (never a shared To/Bcc)."""
+    # At most LAUNCH_SENDS_PER_DAY x 100 emails per admin per day, so one stolen session can't burn the domain.
+    await rate_limit.hit(redis, f"launch:{admin.user.id}", LAUNCH_SENDS_PER_DAY, 86400)
+    recipients = list(dict.fromkeys(str(r).lower() for r in body.recipients))
+    context = _launch_context(admin)
+    AuditRepository(db).record("admin.launch_email_sent", actor=admin.user.id, ip=client.ip,
+                               user_agent=client.user_agent, count=len(recipients), recipients=recipients)
+    await db.commit()
+    for to in recipients:  # after the commit, like every other enqueue
+        outbox.send("launch", to, context)
+    return {"sent": len(recipients)}
+
+
 class AuditOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -269,92 +323,3 @@ async def abuse(db: DB, hours: Annotated[int, Query(ge=1, le=168)] = 24) -> Abus
             AuditLog.action == "login.failed", AuditLog.created_at >= utcnow() - timedelta(days=1))) or 0,
         recent_failures=[{"at": r[0], "sender": r[1], "error": r[2], "recipients": len(r[3])}
                          for r in failures.all()])
-
-
-# ---------- invites (REGISTRATION_MODE=invite) ----------
-
-class InviteIn(BaseModel):
-    note: str = Field("", max_length=120)  # who it's for; shown only to admins
-    expires_days: int | None = Field(None, ge=1, le=30)
-
-
-class InviteOut(BaseModel):
-    id: uuid.UUID
-    note: str
-    state: Literal["active", "used", "expired", "revoked"]
-    created_at: datetime
-    expires_at: datetime
-    created_by_email: str | None
-    used_by_email: str | None
-    used_at: datetime | None
-
-
-class InviteCreatedOut(InviteOut):
-    link: str  # the only time the token is shown; it isn't stored
-
-
-class InviteListOut(BaseModel):
-    mode: str
-    items: list[InviteOut]
-
-
-async def _invite_outs(db: DB, invites: Sequence[Invite]) -> list[InviteOut]:
-    ids = {i for inv in invites for i in (inv.created_by, inv.used_by) if i}  # one lookup for the whole page
-    emails = dict((await db.execute(select(User.id, User.email).where(User.id.in_(ids)))).all()) if ids else {}
-    return [InviteOut(id=inv.id, note=inv.note, state=invite_state(inv), created_at=inv.created_at,
-                      expires_at=inv.expires_at, created_by_email=emails.get(inv.created_by),
-                      used_by_email=emails.get(inv.used_by), used_at=inv.used_at) for inv in invites]
-
-
-@router.get("/invites", response_model=InviteListOut)
-async def list_invites(db: DB, settings: SettingsDep) -> InviteListOut:
-    invites = (await db.execute(select(Invite).order_by(Invite.created_at.desc()).limit(200))).scalars().all()
-    mode = "closed" if settings.registration_mode == "closed" else await site_settings.get(
-        db, site_settings.REGISTRATION_MODE, settings.registration_mode)
-    return InviteListOut(mode=mode, items=await _invite_outs(db, invites))
-
-
-class RegistrationIn(BaseModel):
-    mode: Literal["open", "invite"]
-
-
-@router.put("/registration")
-async def set_registration_mode(body: RegistrationIn, admin: SuperAdminDep, db: DB, settings: SettingsDep,
-                                client: ClientDep) -> dict[str, str]:
-    """Switches sign-up between open and invite-only. Overrides REGISTRATION_MODE until changed again."""
-    old = await site_settings.get(db, site_settings.REGISTRATION_MODE, settings.registration_mode)
-    await site_settings.put(db, site_settings.REGISTRATION_MODE, body.mode)
-    AuditRepository(db).record("admin.registration_mode_changed", actor=admin.user.id, ip=client.ip,
-                               user_agent=client.user_agent, old=old, new=body.mode)
-    await db.commit()
-    return {"mode": body.mode}
-
-
-@router.post("/invites", response_model=InviteCreatedOut, status_code=status.HTTP_201_CREATED)
-async def create_invite(body: InviteIn, admin: AdminDep, db: DB, settings: SettingsDep,
-                        client: ClientDep) -> InviteCreatedOut:
-    days = body.expires_days or settings.invite_ttl_days
-    invite, raw = InviteRepository(db).create(admin.user.id, body.note.strip(), timedelta(days=days))
-    await db.flush()
-    AuditRepository(db).record("admin.invite_created", actor=admin.user.id, ip=client.ip,
-                               user_agent=client.user_agent, target_type="invite", target_id=str(invite.id),
-                               note=invite.note, expires_days=days)
-    await db.commit()
-    await db.refresh(invite)
-    [out] = await _invite_outs(db, [invite])
-    return InviteCreatedOut(**out.model_dump(), link=f"{settings.frontend_url}/signup?invite={raw}")
-
-
-@router.delete("/invites/{invite_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def revoke_invite(invite_id: uuid.UUID, admin: AdminDep, db: DB, client: ClientDep) -> Response:
-    invite = await db.get(Invite, invite_id, with_for_update=True)
-    if invite is None:
-        raise NotFound("Invite not found.", code="invite_not_found")
-    if invite.used_at:
-        raise Conflict("This invite was already used.", code="invite_used")
-    if invite.revoked_at is None:
-        invite.revoked_at = utcnow()
-        AuditRepository(db).record("admin.invite_revoked", actor=admin.user.id, ip=client.ip,
-                                   user_agent=client.user_agent, target_type="invite", target_id=str(invite.id))
-    await db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)

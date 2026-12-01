@@ -80,21 +80,10 @@ def test_disabled_hash_never_verifies() -> None:
     assert not verify_mailbox_hash("!disabled-by-tmail", DISABLED_HASH)
 
 
-# ---------- availability against the existing mail server ----------
+# ---------- account setup → provisioning ----------
+# (addresses already on the mail server are refused: tests/test_accounts.py)
 
-@pytest.mark.parametrize("username", ["koushik.mallik", "hello"])
-async def test_existing_mailboxes_and_aliases_are_taken(client: AsyncClient, outbox: FakeOutbox, username: str) -> None:
-    r = await client.get("/api/v1/auth/availability", params={"username": username})
-    assert (r.json()["available"], r.json()["reason"]) == (False, "taken")
-    r = await client.post("/api/v1/auth/register", json={
-        "full_name": "X", "username": username, "password": PASSWORD, "confirm_password": PASSWORD,
-        "recovery_email": "x@example.org", "accept_terms": True})
-    assert r.status_code == 409
-
-
-# ---------- registration → verification → provisioning ----------
-
-async def test_registration_stores_only_hashes_and_verification_enqueues_provisioning(
+async def test_setup_stores_only_hashes_and_enqueues_provisioning(
         client: AsyncClient, outbox: FakeOutbox, jobs: FakeJobs) -> None:
     uid = await verified_user(client, outbox)
     user = await load(uid)

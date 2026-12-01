@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     smtp_password: SecretStr | None = None
     smtp_starttls: bool = True
     smtp_timeout_seconds: int = 20
-    system_mail_from: str = "TMail <no-reply@techomato.com>"
+    system_mail_from: str = "Techomato Mail <no-reply@techomato.com>"
 
     # --- IMAP (mailbox access as the Dovecot master user) ---
     imap_host: str = "mail.techomato.com"
@@ -83,10 +83,6 @@ class Settings(BaseSettings):
     # --- limits ---
     default_mailbox_quota_mb: int = 1024
     max_accounts_per_recovery_email: int = Field(1, ge=1)
-    # open: anyone can sign up; invite: only with an admin's single-use invite link; closed: nobody.
-    registration_mode: Literal["open", "invite", "closed"] = "invite"
-    invite_ttl_days: int = Field(7, ge=1, le=30)
-    register_rate_limit: int = 5  # per IP per hour
     login_rate_limit_ip: int = 30  # per IP per 15 min
     login_max_failures_account: int = 5  # per account per 15 min
 
@@ -104,8 +100,6 @@ class Settings(BaseSettings):
             raise ValueError("DOVECOT_MASTER_USER and DOVECOT_MASTER_PASSWORD are required")
         if self.is_production:
             problems = []
-            if self.registration_mode == "open":  # no CAPTCHA: anyone could script sign-ups
-                problems.append("REGISTRATION_MODE=open is not allowed in production")
             if not self.cookie_secure:
                 problems.append("COOKIE_SECURE must be true in production")
             if not self.smtp_starttls:

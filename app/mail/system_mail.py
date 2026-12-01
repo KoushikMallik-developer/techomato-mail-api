@@ -3,16 +3,20 @@
 import smtplib
 import ssl
 from email.message import EmailMessage
-from email.utils import make_msgid
+from email.utils import formataddr, make_msgid, parseaddr
 
 from app.core.config import get_settings
 
 
-def send_system_mail(to: str, subject: str, text: str, html: str) -> str:
+def send_system_mail(to: str, subject: str, text: str, html: str, *, from_name: str | None = None,
+                     reply_to: str | None = None) -> str:
     """Submit one message; returns its Message-ID. A return means *queued by Postfix*, not delivered."""
     s = get_settings()
     msg = EmailMessage()
-    msg["From"] = s.system_mail_from
+    # A display name keeps the system address (Postfix only lets the system login send as itself).
+    msg["From"] = formataddr((from_name, parseaddr(s.system_mail_from)[1])) if from_name else s.system_mail_from
+    if reply_to:
+        msg["Reply-To"] = reply_to
     msg["To"] = to
     msg["Subject"] = subject
     msg["Message-ID"] = make_msgid(domain=s.mail_domain)

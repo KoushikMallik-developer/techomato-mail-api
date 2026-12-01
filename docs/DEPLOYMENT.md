@@ -138,8 +138,8 @@ What linked accounts should know:
 * **No recovery email:** they start without one, so "forgot password" can't email them. Reset their
   mailbox the usual way (runbook).
 
-New people still need an invite. Invite them from **Admin console → Invites**. Each link works once and expires after
-`INVITE_TTL_DAYS`, 7 by default. Admins can choose 1–30 days per invite.
+New people get their account from an admin: **Admin console → Users → New user**. They receive a setup link at their
+recovery email and choose their own password (see OPERATIONS.md, "Accounts").
 
 ## 6. Updating
 

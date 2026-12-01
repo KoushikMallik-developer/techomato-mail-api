@@ -1,23 +1,19 @@
 import uuid
 
-from fastapi import APIRouter, Query, Request, Response, status
+from fastapi import APIRouter, Request, Response, status
 
 from app.api.cookies import clear_auth_cookies, set_auth_cookies
 from app.api.deps import REFRESH_COOKIE, AuthServiceDep, ClientDep, PrincipalDep, UserServiceDep
 from app.core.security import csrf_token_for
 from app.schemas.auth import (
-    AvailabilityOut,
     ChangePasswordIn,
     DeviceSessionOut,
     IdentifierIn,
     LoginEventOut,
     LoginIn,
     MessageOut,
-    RegisterIn,
-    RegistrationOut,
     ResetPasswordIn,
     SessionOut,
-    TokenIn,
 )
 from app.schemas.user import UserOut
 from app.services.auth import IssuedSession
@@ -29,37 +25,11 @@ def _session_out(issued: IssuedSession) -> SessionOut:
     return SessionOut(user=UserOut.model_validate(issued.user), csrf_token=csrf_token_for(issued.session.id))
 
 
-@router.get("/availability", response_model=AvailabilityOut)
-async def availability(svc: AuthServiceDep, client: ClientDep,
-                       username: str = Query(min_length=1, max_length=64)) -> AvailabilityOut:
-    name, reason = await svc.check_availability(username, client)
-    return AvailabilityOut(username=name, address=svc.address_for(name), available=reason is None, reason=reason)
-
-
-@router.get("/registration", response_model=RegistrationOut)
-async def registration(svc: AuthServiceDep, client: ClientDep,
-                       invite: str | None = Query(None, max_length=128)) -> RegistrationOut:
-    """Whether sign-up is open, invite-only or closed, and (if given) whether an invite link is still usable."""
-    mode, valid = await svc.registration_status(invite, client)
-    return RegistrationOut(mode=mode, invite_valid=valid)
-
-
-@router.post("/register", response_model=MessageOut, status_code=status.HTTP_201_CREATED)
-async def register(body: RegisterIn, svc: AuthServiceDep, client: ClientDep) -> MessageOut:
-    user = await svc.register(body, client)
-    return MessageOut(message=f"Account created. We sent a verification link to {user.recovery_email}.")
-
-
-@router.post("/verify-email", response_model=MessageOut)
-async def verify_email(body: TokenIn, svc: AuthServiceDep, client: ClientDep) -> MessageOut:
-    await svc.verify_email(body.token, client)
-    return MessageOut(message="Email verified. You can sign in now.")
-
-
-@router.post("/resend-verification", response_model=MessageOut, status_code=status.HTTP_202_ACCEPTED)
-async def resend_verification(body: IdentifierIn, svc: AuthServiceDep, client: ClientDep) -> MessageOut:
-    await svc.resend_verification(body.identifier, client)
-    return MessageOut(message="If that account is waiting for verification, we sent a new link.")
+@router.post("/activate", response_model=MessageOut)
+async def activate(body: ResetPasswordIn, svc: AuthServiceDep, client: ClientDep) -> MessageOut:
+    """The emailed setup link of an account an admin created: verify, choose a password, done."""
+    await svc.activate(body.token, body.password, client)
+    return MessageOut(message="Your account is ready. Sign in with your new password.")
 
 
 @router.post("/login", response_model=SessionOut)

@@ -219,7 +219,8 @@ class Contact(UUIDPk, Base):
 
 
 class Invite(UUIDPk, Base):
-    """Single-use sign-up invitation (REGISTRATION_MODE=invite). Only the SHA-256 of the token is stored."""
+    """Retired: invite-based sign-up was removed (admins create accounts). The table is kept until a migration
+    drops it, so existing rows are not lost by accident."""
     __tablename__ = "invites"
 
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
@@ -233,7 +234,7 @@ class Invite(UUIDPk, Base):
 
 
 class SiteSetting(Base):
-    """Settings an admin changes at runtime (Admin console). A missing row means the .env value applies."""
+    """Retired with self sign-up (its only key was registration_mode). Kept until a migration drops it."""
     __tablename__ = "site_settings"
 
     key: Mapped[str] = mapped_column(String(64), primary_key=True)

@@ -24,19 +24,22 @@ from app.db.base import utcnow
 from app.models import MailboxStatus, Role, TokenPurpose, User, UserProfile, UserSession, UserStatus
 from app.provisioning.directory import MailboxDirectory
 from app.provisioning.hashing import mailbox_password_hash, verify_mailbox_hash
-from app.repositories import site_settings
 from app.repositories.audit import AuditRepository
-from app.repositories.invites import InviteRepository
 from app.repositories.sessions import SessionRepository
 from app.repositories.tokens import ActionTokenRepository
 from app.repositories.users import UserRepository
-from app.schemas.auth import BUILTIN_RESERVED, USERNAME_RE, RegisterIn, normalize_username, password_problems
+from app.schemas.auth import BUILTIN_RESERVED, USERNAME_RE, CreateUserIn, password_problems
 from app.services.jobs import JobQueue
 from app.services.notifications import EmailOutbox
 
 log = logging.getLogger(__name__)
 LOGIN_WINDOW = 900  # seconds
-OPEN_SIGNUPS_PER_HOUR = 20  # site-wide while sign-up is open: there is no CAPTCHA
+UNAVAILABLE = {
+    "invalid": "Use 3–30 letters, numbers and periods.",
+    "reserved": "That address is reserved.",
+    "taken": "That address is already in use. If it has a mailbox on the mail server, they can sign in "
+             "with its password instead.",
+}
 
 
 @dataclass(frozen=True)
@@ -62,9 +65,8 @@ class AuthService:
         self.sessions = SessionRepository(db)
         self.tokens = ActionTokenRepository(db)
         self.audit = AuditRepository(db)
-        self.invites = InviteRepository(db)
 
-    # ---------- registration ----------
+    # ---------- addresses ----------
 
     def address_for(self, username: str) -> str:
         return f"{username}@{self.settings.mail_domain}"
@@ -82,68 +84,71 @@ class AuthService:
             return "taken"
         return None
 
-    async def check_availability(self, raw_username: str, client: Client) -> tuple[str, str | None]:
-        await rate_limit.hit(self.redis, f"avail:{client.ip}", 60, 60)
-        username = normalize_username(raw_username)
-        return username, await self.username_unavailable_reason(username)
+    # ---------- accounts (created by admins) ----------
 
-    async def registration_mode(self) -> str:
-        """The Admin console's choice, else REGISTRATION_MODE from .env. closed in .env always wins: it is the
-        emergency stop during an abuse incident."""
-        if self.settings.registration_mode == "closed":
-            return "closed"
-        return await site_settings.get(self.db, site_settings.REGISTRATION_MODE, self.settings.registration_mode)
-
-    async def registration_status(self, invite_token: str | None, client: Client) -> tuple[str, bool | None]:
-        mode = await self.registration_mode()
-        if mode != "invite" or invite_token is None:
-            return mode, None
-        await rate_limit.hit(self.redis, f"avail:{client.ip}", 60, 60)  # same budget as the availability check
-        return mode, await self.invites.usable(invite_token) is not None
-
-    async def register(self, data: RegisterIn, client: Client) -> User:
-        await rate_limit.hit(self.redis, f"register:{client.ip}", self.settings.register_rate_limit, 3600)
-        mode = await self.registration_mode()
-        if mode == "closed":
-            raise Forbidden("Sign-up is closed.", code="registration_closed")
-        if mode == "open":  # no CAPTCHA, so the per-IP limit becomes per day instead of per hour
-            await rate_limit.hit(self.redis, f"register:open:{client.ip}", self.settings.register_rate_limit, 86400)
-        invite = None
-        if mode == "invite":
-            # Locked until commit, so two sign-ups can't share one invite.
-            invite = await self.invites.usable(data.invite_token, lock=True)
-            if invite is None:
-                raise Forbidden("This invite link is invalid, used or expired.", code="invite_invalid")
-
-        reason = await self.username_unavailable_reason(data.username)
-        if reason:
-            raise Conflict("That username is not available.", code=f"username_{reason}")
+    async def create_account(self, data: CreateUserIn, actor: uuid.UUID | None, client: Client) -> User:
+        """A pending account with no usable password. The employee verifies the recovery email and chooses a
+        password from the emailed setup link; the mailbox is provisioned only then."""
+        if reason := await self.username_unavailable_reason(data.username):
+            raise Conflict(UNAVAILABLE[reason], code=f"username_{reason}")
+        if data.recovery_email.endswith(f"@{self.settings.mail_domain}"):
+            raise AppError(f"Use an email outside @{self.settings.mail_domain}: the setup link is sent there.",
+                           code="recovery_email_internal", status_code=422)
         in_use = await self.users.count_by_recovery_email(data.recovery_email)
         if in_use >= self.settings.max_accounts_per_recovery_email:
             raise Conflict("This recovery email is already used by another account.", code="recovery_email_limit")
-        if mode == "open":  # counted only for sign-ups that would succeed, so typos don't use it up
-            await rate_limit.hit(self.redis, "register:open:all", OPEN_SIGNUPS_PER_HOUR, 3600)
-
         user = User(username=data.username, email=self.address_for(data.username),
-                    password_hash="", full_name=data.full_name,
-                    recovery_email=data.recovery_email, phone=data.phone, role=Role.USER,
+                    password_hash=hash_password(new_opaque_token()),  # unknowable until setup
+                    full_name=data.full_name, recovery_email=data.recovery_email, role=Role.USER,
                     status=UserStatus.PENDING_VERIFICATION, mailbox_status=MailboxStatus.NOT_PROVISIONED,
                     terms_accepted_at=utcnow(), profile=UserProfile(display_name=data.full_name))
-        self._set_password(user, data.password)
         self.users.add(user)
         try:
             await self.db.flush()
-        except IntegrityError:  # lost a race with a concurrent registration
+        except IntegrityError:  # two admins created the same address at once
             await self.db.rollback()
-            raise Conflict("That username is not available.", code="username_taken") from None
-        if invite is not None:
-            invite.used_at, invite.used_by = utcnow(), user.id
-        raw = await self.tokens.issue(user.id, TokenPurpose.VERIFY_EMAIL,
-                                      timedelta(hours=self.settings.email_verification_ttl_hours))
-        self.audit.record("account.registered", actor=user.id, ip=client.ip, user_agent=client.user_agent)
+            raise Conflict(UNAVAILABLE["taken"], code="username_taken") from None
+        raw = await self._setup_token(user)
+        self.audit.record("admin.user_created", actor=actor, ip=client.ip, user_agent=client.user_agent,
+                          target_type="user", target_id=str(user.id))
         await self.db.commit()
-        self._send_verification(user, raw)
+        self._send_setup(user, raw)
         return user
+
+    async def resend_setup(self, user: User, actor: uuid.UUID, client: Client) -> None:
+        if user.status != UserStatus.PENDING_VERIFICATION:
+            raise Conflict("This account is already set up.", code="already_set_up")
+        raw = await self._setup_token(user)  # the previous link stops working
+        self.audit.record("admin.setup_email_resent", actor=actor, ip=client.ip, user_agent=client.user_agent,
+                          target_type="user", target_id=str(user.id))
+        await self.db.commit()
+        self._send_setup(user, raw)
+
+    async def _setup_token(self, user: User) -> str:
+        return await self.tokens.issue(user.id, TokenPurpose.VERIFY_EMAIL,
+                                       timedelta(hours=self.settings.email_verification_ttl_hours))
+
+    def _send_setup(self, user: User, raw_token: str) -> None:
+        self.outbox.send("account_ready", user.recovery_email, {
+            "name": user.full_name, "address": user.email,
+            "link": f"{self.settings.frontend_url}/activate?token={raw_token}",
+            "hours": self.settings.email_verification_ttl_hours})
+
+    async def activate(self, raw_token: str, password: str, client: Client) -> None:
+        """Setup link: verifies the recovery email, sets the first password and provisions the mailbox."""
+        user_id = await self.tokens.consume(raw_token, TokenPurpose.VERIFY_EMAIL)
+        user = await self.users.get(user_id) if user_id else None
+        if not user or user.status != UserStatus.PENDING_VERIFICATION:
+            raise AppError("This setup link is invalid or has expired. Ask your admin for a new one.",
+                           code="invalid_token")
+        if problems := password_problems(password, user.username):
+            raise AppError(" ".join(problems), code="weak_password", status_code=422)
+        self._set_password(user, password)
+        user.status = UserStatus.ACTIVE
+        user.recovery_email_verified_at = user.terms_accepted_at = utcnow()
+        self.audit.record("account.activated", actor=user.id, ip=client.ip, user_agent=client.user_agent)
+        await self.db.commit()
+        self._after_password_change(user)  # not provisioned yet, so this provisions the mailbox
 
     def _set_password(self, user: User, plain: str) -> None:
         """Sets the app hash and the Dovecot mailbox hash together; plaintext is never stored."""
@@ -157,39 +162,6 @@ class AuthService:
             self.jobs.sync_mailbox_password(user.id)
         elif user.mailbox_status in (MailboxStatus.NOT_PROVISIONED, MailboxStatus.FAILED):
             self.jobs.provision_mailbox(user.id)  # e.g. pre-Phase-2 accounts that had no mailbox hash
-
-    def _send_verification(self, user: User, raw_token: str) -> None:
-        self.outbox.send("verify_email", user.recovery_email, {
-            "name": user.full_name, "address": user.email,
-            "link": f"{self.settings.frontend_url}/verify-email?token={raw_token}",
-            "hours": self.settings.email_verification_ttl_hours})
-
-    async def verify_email(self, raw_token: str, client: Client) -> None:
-        user_id = await self.tokens.consume(raw_token, TokenPurpose.VERIFY_EMAIL)
-        user = await self.users.get(user_id) if user_id else None
-        if not user:
-            raise AppError("This verification link is invalid or has expired.", code="invalid_token")
-        if user.status == UserStatus.PENDING_VERIFICATION:
-            user.status = UserStatus.ACTIVE
-        user.recovery_email_verified_at = utcnow()
-        self.audit.record("account.email_verified", actor=user.id, ip=client.ip, user_agent=client.user_agent)
-        await self.db.commit()
-        if user.mailbox_status in (MailboxStatus.NOT_PROVISIONED, MailboxStatus.FAILED):
-            self.jobs.provision_mailbox(user.id)
-        self.outbox.send("welcome", user.recovery_email, {
-            "name": user.full_name, "address": user.email, "link": f"{self.settings.frontend_url}/login"})
-
-    async def resend_verification(self, identifier: str, client: Client) -> None:
-        await rate_limit.hit(self.redis, f"resend:{client.ip}", 5, 3600)
-        user = await self.users.get_by_login(identifier)
-        # Same response whether or not the account exists.
-        if not user or user.status != UserStatus.PENDING_VERIFICATION:
-            return
-        await rate_limit.hit(self.redis, f"resend:user:{user.id}", 3, 3600)
-        raw = await self.tokens.issue(user.id, TokenPurpose.VERIFY_EMAIL,
-                                      timedelta(hours=self.settings.email_verification_ttl_hours))
-        await self.db.commit()
-        self._send_verification(user, raw)
 
     # ---------- login / sessions ----------
 
@@ -212,7 +184,8 @@ class AuthService:
             raise Unauthorized("Wrong username or password.", code="invalid_credentials")
 
         if user.status == UserStatus.PENDING_VERIFICATION:
-            raise Forbidden("Verify your recovery email before signing in.", code="email_not_verified")
+            raise Forbidden("Finish setting up your account from the link in your setup email, or ask your admin "
+                            "to send a new one.", code="email_not_verified")
         if user.status == UserStatus.SUSPENDED:
             raise Forbidden("This account has been suspended.", code="account_suspended")
 

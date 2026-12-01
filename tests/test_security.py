@@ -56,13 +56,13 @@ def test_password_policy() -> None:
 
 def test_production_config_refuses_unsafe_settings() -> None:
     base = {"secret_key": "x" * 40, "database_url": "postgresql+asyncpg://u:p@h/d", "environment": "production",
-            "registration_mode": "invite", "cors_origins": ["https://tmail.techomato.com"],
+            "cors_origins": ["https://tmail.techomato.com"],
             "cookie_secure": True, "smtp_starttls": True, "imap_ssl": True, "imap_verify_tls": True,
             "submission_starttls": True, "submission_verify_tls": True,
             "mariadb_url": "mysql+aiomysql://u:p@localhost/mailserver", "dovecot_master_user": "tmail",
             "dovecot_master_password": "m" * 32}
     Settings(**base)  # valid
-    for bad in ({"registration_mode": "open"}, {"cookie_secure": False}, {"cors_origins": ["*"]},
+    for bad in ({"cookie_secure": False}, {"cors_origins": ["*"]},
                 {"secret_key": "change-me" + "x" * 40}, {"smtp_starttls": False}, {"imap_ssl": False},
                 {"mariadb_url": None},
                 {"dovecot_master_user": None}, {"dovecot_master_password": None}):

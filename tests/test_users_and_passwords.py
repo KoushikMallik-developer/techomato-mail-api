@@ -1,5 +1,7 @@
+import pytest
 from httpx import ASGITransport, AsyncClient
 
+from app.core.errors import Conflict
 from app.main import app
 from tests.conftest import PASSWORD, FakeOutbox, create_user, login
 
@@ -95,6 +97,6 @@ async def test_delete_account(client: AsyncClient, outbox: FakeOutbox) -> None:
     assert r.status_code == 204
     assert (await client.post("/api/v1/auth/login",
                               json={"identifier": "john.doe", "password": PASSWORD})).status_code == 401
-    # the address is never released for re-registration
-    r = await client.get("/api/v1/auth/availability", params={"username": "john.doe"})
-    assert r.json()["available"] is False
+    # the address is never released: an admin can't create it again
+    with pytest.raises(Conflict):
+        await create_user(client, outbox)

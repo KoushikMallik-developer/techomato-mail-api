@@ -1,7 +1,7 @@
 import re
 import uuid
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator, model_validator
 
@@ -43,15 +43,11 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
-class RegisterIn(_Strict):
+class CreateUserIn(_Strict):
+    """An admin creates the account; the employee sets their own password from the emailed setup link."""
     full_name: Annotated[str, StringConstraints(min_length=1, max_length=120)]
-    username: Annotated[str, StringConstraints(min_length=3, max_length=30)]
-    password: Annotated[str, StringConstraints(max_length=128)]  # policy checked in model validator
-    confirm_password: str
+    username: Annotated[str, StringConstraints(min_length=3, max_length=30)]  # local part of the address
     recovery_email: EmailStr
-    phone: Annotated[str, StringConstraints(pattern=r"^\+?[0-9 ()-]{7,20}$")] | None = None
-    accept_terms: bool
-    invite_token: Annotated[str, StringConstraints(max_length=128)] | None = None
 
     @field_validator("username")
     @classmethod
@@ -61,28 +57,10 @@ class RegisterIn(_Strict):
             raise ValueError("Use 3–30 letters, numbers and periods. Can't start or end with a period.")
         return v
 
-    @model_validator(mode="after")
-    def _cross_checks(self) -> "RegisterIn":
-        if not self.accept_terms:
-            raise ValueError("You must accept the terms to create an account.")
-        if self.password != self.confirm_password:
-            raise ValueError("Those passwords didn't match.")
-        if problems := password_problems(self.password, self.username):
-            raise ValueError(" ".join(problems))
-        self.recovery_email = self.recovery_email.lower()
-        return self
-
-
-class RegistrationOut(BaseModel):
-    mode: Literal["open", "invite", "closed"]
-    invite_valid: bool | None = None  # only when an invite token was given
-
-
-class AvailabilityOut(BaseModel):
-    username: str
-    address: str
-    available: bool
-    reason: str | None = None
+    @field_validator("recovery_email")
+    @classmethod
+    def _lower(cls, v: str) -> str:
+        return v.lower()
 
 
 class LoginIn(_Strict):

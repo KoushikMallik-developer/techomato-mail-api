@@ -11,7 +11,6 @@ import pytest
 import pytest_asyncio
 
 os.environ.update({
-    "REGISTRATION_MODE": "open",  # invite-only behaviour has its own tests
     "ENVIRONMENT": "test",
     "DATABASE_URL": os.environ.get("TEST_DATABASE_URL",
                                    "postgresql+asyncpg://tmail:tmail-dev-password@postgres:5432/tmail_test"),
@@ -50,6 +49,8 @@ from app.models import User  # noqa: E402
 from app.provisioning.directory import MailboxDirectory, create_mailbox_engine  # noqa: E402
 from app.provisioning.imap import ImapMailboxPreparer  # noqa: E402
 from app.provisioning.service import ProvisioningService  # noqa: E402
+from app.schemas.auth import CreateUserIn  # noqa: E402
+from app.services.auth import AuthService, Client  # noqa: E402
 from app.services.jobs import get_jobs  # noqa: E402
 from app.services.notifications import get_outbox  # noqa: E402
 
@@ -152,20 +153,19 @@ async def client(outbox: FakeOutbox) -> AsyncIterator[AsyncClient]:
         yield c
 
 
-def register_payload(**overrides: Any) -> dict[str, Any]:
-    data = {"full_name": "John Doe", "username": "john.doe", "password": PASSWORD, "confirm_password": PASSWORD,
-            "recovery_email": "john@example.org", "accept_terms": True}
-    return data | overrides
-
-
-async def create_user(client: AsyncClient, outbox: FakeOutbox, *, verify: bool = True, **overrides: Any) -> dict:
-    payload = register_payload(**overrides)
-    r = await client.post("/api/v1/auth/register", json=payload)
-    assert r.status_code == 201, r.text
+async def create_user(client: AsyncClient, outbox: FakeOutbox, *, verify: bool = True, full_name: str = "John Doe",
+                      username: str = "john.doe", recovery_email: str = "john@example.org",
+                      password: str = PASSWORD) -> dict:
+    """Creates the account as an admin does; verify=True then completes the emailed setup link."""
+    async with SessionLocal() as db:
+        svc = AuthService(db, get_redis(), get_settings(), outbox, FakeJobs(), None)
+        await svc.create_account(CreateUserIn(full_name=full_name, username=username, recovery_email=recovery_email),
+                                 None, Client(None, None))
     if verify:
-        r = await client.post("/api/v1/auth/verify-email", json={"token": outbox.token("verify_email")})
+        r = await client.post("/api/v1/auth/activate", json={
+            "token": outbox.token("account_ready"), "password": password, "confirm_password": password})
         assert r.status_code == 200, r.text
-    return payload
+    return {"full_name": full_name, "username": username, "recovery_email": recovery_email, "password": password}
 
 
 async def login(client: AsyncClient, identifier: str = "john.doe", password: str = PASSWORD) -> str:

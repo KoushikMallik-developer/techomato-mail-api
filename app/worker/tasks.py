@@ -17,7 +17,7 @@ from sqlalchemy.pool import NullPool
 from app.core.config import get_settings
 from app.db.base import utcnow
 from app.mail.system_mail import send_system_mail
-from app.mail.templates import render
+from app.mail.templates import SENDER_NAME, TEMPLATES, render
 from app.models import ActionToken, MailboxStatus, OutgoingMessage, SendStatus, Upload, User, UserSession, UserStatus
 from app.provisioning.directory import MailboxDirectory, create_mailbox_engine
 from app.provisioning.imap import ImapMailboxPreparer, master_login
@@ -37,8 +37,11 @@ def send_system_email(self: Any, template: str, to: str, context: dict[str, Any]
     marker = f"email-sent:{self.request.id}"
     if r.exists(marker):
         return None
+    if template not in TEMPLATES:  # queued before a deploy that removed this email type
+        log.warning("dropped system email of unknown template", extra={"template": template})
+        return None
     subject, text, html = render(template, context)
-    message_id = send_system_mail(to, subject, text, html)
+    message_id = send_system_mail(to, subject, text, html, from_name=SENDER_NAME, reply_to=context.get("reply_to"))
     r.set(marker, message_id, ex=7 * 86400)
     log.info("system email queued", extra={"template": template, "message_id": message_id})
     return message_id

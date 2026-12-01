@@ -45,8 +45,9 @@ readiness probe, backups/restore scripts, CI for both repos, dependency audits c
 `DEPLOYMENT.md`, `OPERATIONS.md`, `SECURITY_REVIEW.md`.
 
 ## Launch controls (done)
-`REGISTRATION_MODE` = open / invite (default) / closed. Single-use invite links from Admin console →
-Invites, revocable, with expiry. `app.cli create-invite` for the first admin.
+Accounts are created by admins only (Admin console → Users → New user); the employee sets a password from an
+emailed setup link. Self sign-up, invites and REGISTRATION_MODE were removed. The `invites` and `site_settings`
+tables are no longer used; drop them in a later migration.
 
 ## Next (not started)
 2FA (TOTP), Dovecot quota enforcement (server change), adding a recovery email to accounts linked

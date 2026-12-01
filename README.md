@@ -28,7 +28,6 @@ reset) lands in Mailpit: http://localhost:8025 — nothing leaves your machine.
 | Lint | `docker compose run --rm --no-deps api ruff check .` |
 | Dependency audit | `docker compose run --rm --no-deps api pip-audit -r requirements.txt` |
 | Make someone admin | `docker compose run --rm api python -m app.cli set-role <username> admin` |
-| Sign-up invite link (when `REGISTRATION_MODE=invite`, the default) | `docker compose exec api python -m app.cli create-invite "note"` |
 | Logs | `docker compose logs -f api worker` |
 | Stop | `docker compose down` (add `-v` to wipe Postgres/Redis data) |
 

@@ -148,7 +148,7 @@ async def test_admin_stats_and_audit(client: AsyncClient, outbox: FakeOutbox) ->
     assert r.json()["users_by_status"] == {"active": 2}
     assert (await client.patch(f"/api/v1/admin/users/{target}", json={"daily_send_limit": 10,
                                                                      "reason": "new hire"})).status_code == 200
-    r = await client.get("/api/v1/admin/audit", params={"user_id": str(target), "action": "admin."})
+    r = await client.get("/api/v1/admin/audit", params={"user_id": str(target), "action": "admin.user_daily"})
     [entry] = r.json()["items"]
     assert entry["action"] == "admin.user_daily_send_limit_changed"
     assert entry["actor_email"] == "boss@techomato.com"

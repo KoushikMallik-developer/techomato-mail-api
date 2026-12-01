@@ -61,24 +61,20 @@ sudo git pull && sudo scripts/backup.sh && tm up -d --build
 
 Migrations run automatically (the `migrate` service). To pick up base-image security fixes, run `tm build --pull && tm up -d` monthly.
 
-## Who can sign up
+## Accounts
 
-**Admin console → Invites → "Invite-only sign-up"** switches between `invite` and `open` (super admins
-only; the change is audited and takes effect at once). `REGISTRATION_MODE` in `.env.production` is the
-starting value until the switch is first used. `closed` in `.env.production` (then `tm up -d`) always
-wins over the switch: it is the emergency stop.
+Nobody can sign up. TMail is for Techomato employees, and only admins create accounts:
+**Admin console → Users → New user** with the employee's name, their @techomato.com address and a personal
+recovery email. TMail emails that address: the account is ready, with a link to verify it and choose a
+password. The link works once and expires after `EMAIL_VERIFICATION_TTL_HOURS` (24 by default). The mailbox
+is created in MariaDB only when the employee sets the password. If the link expired, open the user and click
+**Resend setup email**; the old link stops working.
 
-While open there is no CAPTCHA, so each IP can sign up `REGISTER_RATE_LIMIT` times per **day**, and at
-most 20 accounts per hour are created site-wide.
+Addresses that already have a mailbox on the mail server can't be created again. Those employees sign in
+with their existing mailbox password, and TMail links the account at first sign-in.
 
-| Mode | Effect |
-|---|---|
-| `invite` (default) | Only people with an admin's single-use link (Admin console → Invites) can sign up. |
-| `open` | Anyone can sign up. Turn this on only after a quiet beta, and watch the Abuse view. |
-| `closed` | Nobody can sign up, even with an invite. Use it during an abuse incident. |
-
-Changing the mode never affects existing accounts. Unused invites can be revoked in the console.
-`python -m app.cli create-invite [note]` makes an invite from the server when no admin can sign in.
+The first admin: sign in with an existing mailbox, then
+`docker compose run --rm api python -m app.cli set-role <username> super_admin`.
 
 ## Rotating secrets
 
@@ -99,7 +95,7 @@ Edit `.env.production`, then run `tm up -d` (containers are recreated with the n
 1. Open the admin console, find the user, and turn on **Disable sending**. It takes effect at once. Messages still in their undo window are checked again when they go out, and they fail.
 2. If the account is compromised, **Suspend** it. That revokes all sessions and disables the mailbox in MariaDB. Mail is kept.
 3. Check the audit log for the account: sign-ins, IPs, password changes.
-4. If spam comes from many new accounts, set `REGISTRATION_MODE=closed` (or back to `invite`) and revoke unused invites.
+4. If several accounts are involved, suspend each one; new accounts can only come from admins, so check the audit log for `admin.user_created`.
 5. Tell Brevo what was done, if they asked.
 
 **Sign-in brute force:** the Abuse view lists failed logins by IP and account. Per-account and per-IP limits are already in place. For a persistent source, block it at the Oracle security list.
