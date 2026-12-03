@@ -129,7 +129,7 @@ async def test_resumes_after_crash_between_insert_and_recording_id(
 async def test_never_takes_over_someone_elses_mailbox(
         client: AsyncClient, outbox: FakeOutbox, directory: MailboxDirectory) -> None:
     uid = await verified_user(client, outbox)
-    foreign_id = await directory.create(1, ADDRESS, "{SHA512-CRYPT}$6$foreign$hash")  # created outside TMail
+    foreign_id = await directory.create(1, ADDRESS, "{SHA512-CRYPT}$6$foreign$hash")  # created outside Techomato Email
     assert await run(directory, "provision", uid) == "failed"
     user = await load(uid)
     assert (user.mailbox_status, user.mailbox_error, user.mailbox_external_id) == ("failed", "address_conflict", None)
@@ -290,7 +290,7 @@ async def test_existing_mailbox_signs_in_with_its_mailbox_password(
     assert (user.status, user.mailbox_external_id, user.mailbox_password_hash) == ("active", row.id, server_hash)
     assert jobs.calls == [("provision", str(user.id))]
 
-    # Setup gave up (e.g. Dovecot down on deploy day): the row existed before TMail, so it is never deleted.
+    # Setup gave up (e.g. Dovecot down on deploy day): the row existed before Techomato Email, so it is never deleted.
     await run(directory, "compensate", user.id, "ImapError")
     assert (await directory.find(EXISTING_MAILBOX)).password == server_hash
 
@@ -298,13 +298,13 @@ async def test_existing_mailbox_signs_in_with_its_mailbox_password(
     assert await run(directory, "provision", user.id, preparer=preparer) == "ready"
     assert preparer.calls and (await directory.find(EXISTING_MAILBOX)).password == server_hash  # row untouched
 
-    csrf = await login(client, identifier=EXISTING_MAILBOX)  # from now on, an ordinary TMail account
+    csrf = await login(client, identifier=EXISTING_MAILBOX)  # from now on, an ordinary Techomato Email account
     assert len(jobs.calls) == 1
     r = await client.request("DELETE", "/api/v1/users/me", headers={"X-CSRF-Token": csrf}, json={"password": PASSWORD})
-    assert (r.status_code, r.json()["error"]["code"]) == (409, "mailbox_managed")  # can't lock themselves out of TMail
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "mailbox_managed")  # can't lock themselves out
     assert (await load(user.id)).status == "active"
 
-    # Suspending/deleting in TMail leaves the mailbox usable from Thunderbird.
+    # Suspending/deleting in Techomato Email leaves the mailbox usable from Thunderbird.
     assert await run(directory, "disable", user.id) == "disabled"
     assert (await directory.find(EXISTING_MAILBOX)).password == server_hash
     # The admin resets the password in MariaDB, then unsuspends: the reset must stick.

@@ -79,7 +79,7 @@ class AuthService:
             return "reserved"
         if await self.users.username_taken(username):
             return "taken"
-        # Mailboxes and aliases that already exist on the mail server (e.g. created outside TMail).
+        # Mailboxes and aliases that already exist on the mail server (e.g. created outside Techomato Email).
         if self.directory and await self.directory.address_in_use(self.address_for(username)):
             return "taken"
         return None
@@ -205,8 +205,8 @@ class AuthService:
         return issued
 
     async def _claim_mailbox(self, identifier: str, password: str) -> User | None:
-        """First TMail sign-in of a mailbox made on the mail server: the password is checked against its
-        stored Dovecot hash (read-only) and a TMail account is linked to that virtual_users row."""
+        """First Techomato Email sign-in of a mailbox made on the mail server: the password is checked against its
+        stored Dovecot hash (read-only) and a Techomato Email account is linked to that virtual_users row."""
         local, _, domain = identifier.partition("@")
         if not self.directory or not local or domain not in ("", self.settings.mail_domain):
             return None

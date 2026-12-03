@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016  # $VARS in single quotes expand inside the container, on purpose
-# Restores TMail's PostgreSQL database from a scripts/backup.sh dump. REPLACES the current TMail data
+# Restores Techomato Email's PostgreSQL database from a scripts/backup.sh dump. REPLACES the current Techomato Email data
 # (accounts, sessions, audit log, contacts). Mail in Dovecot/MariaDB is not touched.
 #
 #   sudo scripts/restore.sh /var/backups/tmail/tmail-20261130-031500.dump
@@ -12,7 +12,7 @@ COMPOSE=(docker compose -f docker-compose.prod.yml --env-file .env.production)
 [[ -f "$dump" ]] || { echo "no such file: $dump" >&2; exit 1; }
 if [[ -f "$dump.sha256" ]]; then sha256sum -c "$dump.sha256"; fi
 
-read -r -p "This replaces all TMail account data with $dump. Type 'restore' to continue: " answer
+read -r -p "This replaces all Techomato Email account data with $dump. Type 'restore' to continue: " answer
 [[ "$answer" == "restore" ]] || { echo "aborted"; exit 1; }
 
 # Nothing may write while the data is swapped out.

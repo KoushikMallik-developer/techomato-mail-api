@@ -43,7 +43,7 @@ class UserService:
     async def delete_me(self, user: User, password: str, client: Client) -> None:
         if not verify_password(password, user.password_hash):
             raise AppError("Your password is incorrect.", code="invalid_credentials")
-        if user.mailbox_preexisting:  # deleting would lock them out of TMail for good while the mailbox lives on
+        if user.mailbox_preexisting:  # deleting would lock them out of this app for good while the mailbox lives on
             raise Conflict("This mailbox is managed on the mail server. Ask your administrator.",
                            code="mailbox_managed")
         # Soft delete: the address stays reserved forever so nobody can inherit this person's mail.

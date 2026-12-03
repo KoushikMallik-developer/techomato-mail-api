@@ -2,7 +2,7 @@
 #
 #   docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
 #
-# Runs ONLY TMail's own services. Postfix, Dovecot, Rspamd and MariaDB stay on the host, untouched:
+# Runs ONLY Techomato Email's own services. Postfix, Dovecot, Rspamd and MariaDB stay on the host, untouched:
 # - Dovecot IMAP (993) and Postfix submission (587) are reached at mail.techomato.com, which
 #   resolves to this network's gateway (the host) so the existing certificate verifies.
 # - MariaDB is reached over its unix socket (the /run/mysqld directory is mounted read-only). Its TCP port
@@ -95,7 +95,7 @@ services:
 
   postgres:
     image: postgres:16.6-alpine
-    # Sized for a 1 GB VM shared with the mail server. TMail's data is small (users, sessions, queued sends).
+    # Sized for a 1 GB VM shared with the mail server. Techomato Email's data is small (users, sessions, queued sends).
     command: >-
       postgres -c shared_buffers=32MB -c effective_cache_size=128MB -c work_mem=2MB
       -c maintenance_work_mem=16MB -c max_connections=25 -c autovacuum_max_workers=1

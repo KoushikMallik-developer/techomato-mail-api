@@ -237,7 +237,7 @@ async def preview_launch_email(admin: AdminDep) -> dict[str, str]:
 @router.post("/announcements/launch", status_code=status.HTTP_202_ACCEPTED)
 async def send_launch_email(body: LaunchEmailIn, admin: AdminDep, db: DB, client: ClientDep, redis: RedisDep,
                             outbox: Annotated[EmailOutbox, Depends(get_outbox)]) -> dict[str, int]:
-    """The TMail launch letter, signed by this admin. One message per recipient (never a shared To/Bcc)."""
+    """The Techomato Email launch letter, signed by this admin. One message per recipient (never a shared To/Bcc)."""
     # At most LAUNCH_SENDS_PER_DAY x 100 emails per admin per day, so one stolen session can't burn the domain.
     await rate_limit.hit(redis, f"launch:{admin.user.id}", LAUNCH_SENDS_PER_DAY, 86400)
     recipients = list(dict.fromkeys(str(r).lower() for r in body.recipients))

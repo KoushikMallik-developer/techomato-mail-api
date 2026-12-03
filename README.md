@@ -1,6 +1,6 @@
-# TMail — API
+# Techomato Email — API
 
-FastAPI backend for TMail, Techomato's webmail. Runs next to the existing Postfix / Dovecot / MariaDB /
+FastAPI backend for Techomato Email, Techomato's webmail. Runs next to the existing Postfix / Dovecot / MariaDB /
 Rspamd stack on `mail.techomato.com` and never replaces it.
 
 - Architecture, data ownership, security model, open questions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
@@ -45,7 +45,7 @@ The full list is in the OpenAPI docs (`/docs` in dev). In short:
 * **Admin:** `/admin/*` (stats, users, audit, abuse).
 * **Health:** `/health/live`, `/health/ready`.
 
-Every write needs `X-Requested-With: TMail`; signed-in writes also need `X-CSRF-Token` (returned by
+Every write needs `X-Requested-With: Techomato Email`; signed-in writes also need `X-CSRF-Token` (returned by
 login/refresh/session). Errors are always `{"error": {"code", "message", "details"}}`.
 
 ## Production

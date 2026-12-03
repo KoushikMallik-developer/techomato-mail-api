@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016  # $VARS in single quotes expand inside the container, on purpose
-# Backs up TMail's own PostgreSQL database (accounts, sessions, audit log, contacts, send queue).
-# Mail itself (Maildir + MariaDB `mailserver`) is NOT TMail's data: keep your existing server backups for it.
+# Backs up Techomato Email's own PostgreSQL database (accounts, sessions, audit log, contacts, send queue).
+# Mail itself (Maildir + MariaDB `mailserver`) is NOT Techomato Email's data: keep your existing server backups for it.
 #
 #   sudo scripts/backup.sh                # → /var/backups/tmail/tmail-YYYYmmdd-HHMMSS.dump
 #   BACKUP_DIR=/mnt/b KEEP_DAYS=30 sudo scripts/backup.sh

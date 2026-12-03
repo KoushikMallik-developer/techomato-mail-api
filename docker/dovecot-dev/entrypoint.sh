@@ -10,7 +10,7 @@ user_query = SELECT 5000 AS uid, 5000 AS gid, '/var/vmail/%d/%n' AS home, 'maild
 SQL
 printf '%s:%s::::::allow_nets=%s\n' "$MASTER_USER" "$(doveadm pw -s SHA512-CRYPT -p "$MASTER_PASSWORD")" "$MASTER_NETS" \
   > /etc/dovecot/master-users-imap
-# smtp: Postfix asks Dovecot (SASL) when TMail sends through 587. Same entry; no other service gets one.
+# smtp: Postfix asks Dovecot (SASL) when Techomato Email sends through 587. Same entry; no other service gets one.
 cp /etc/dovecot/master-users-imap /etc/dovecot/master-users-smtp
 chown root:dovecot /etc/dovecot/dovecot-sql.conf.ext /etc/dovecot/master-users-imap /etc/dovecot/master-users-smtp
 chmod 640 /etc/dovecot/dovecot-sql.conf.ext /etc/dovecot/master-users-imap /etc/dovecot/master-users-smtp

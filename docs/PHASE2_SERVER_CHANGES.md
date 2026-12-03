@@ -5,12 +5,12 @@ small and additive, and each one has a rollback.
 
 ## What does not change
 
-* **Postfix:** `main.cf`, `master.cf` and the Brevo relay. TMail sends through the existing 587.
+* **Postfix:** `main.cf`, `master.cf` and the Brevo relay. Techomato Email sends through the existing 587.
 * **Rspamd:** untouched.
-* **`mailserver` schema:** no new tables or columns. TMail tracks ownership in its own PostgreSQL.
-* **Existing data:** existing mailboxes, aliases, domains and Maildir content stay as they are. TMail
+* **`mailserver` schema:** no new tables or columns. Techomato Email tracks ownership in its own PostgreSQL.
+* **Existing data:** existing mailboxes, aliases, domains and Maildir content stay as they are. Techomato Email
   never deletes a `virtual_users` row it did not create, and it never touches the filesystem.
-* **MariaDB listener:** the TCP bind address stays as it is. TMail uses the existing unix socket.
+* **MariaDB listener:** the TCP bind address stays as it is. Techomato Email uses the existing unix socket.
 * **Dovecot auth for existing users:** `default_pass_scheme`, the SQL queries and the existing
   passdb/userdb are not modified. One master passdb is added in front.
 
@@ -28,7 +28,7 @@ docker --version; docker compose version
 
 ---
 
-## 1. MariaDB: a least-privilege account for TMail
+## 1. MariaDB: a least-privilege account for Techomato Email
 
 ```sql
 -- Generate the password with: openssl rand -base64 36
@@ -39,10 +39,10 @@ GRANT SELECT, INSERT, DELETE, UPDATE (password) ON mailserver.virtual_users TO '
 ```
 
 * **No schema or admin rights.** No DROP, ALTER or GRANT, and no access to other databases.
-  UPDATE covers the `password` column only, so TMail cannot rename a mailbox or move it to another
+  UPDATE covers the `password` column only, so Techomato Email cannot rename a mailbox or move it to another
   domain.
-* **DELETE** is used in one case only: rolling back a row that TMail itself just inserted, after
-  provisioning failed. That is checked by the row id TMail recorded, or by the row holding TMail's
+* **DELETE** is used in one case only: rolling back a row that Techomato Email itself just inserted, after
+  provisioning failed. That is checked by the row id Techomato Email recorded, or by the row holding Techomato Email's
   own salted hash. Account deletion never deletes; it overwrites the hash with
   `{CRYPT}!disabled-by-tmail`. If you prefer, drop DELETE: failed provisions would then be left as
   rows for you to remove by hand.
@@ -61,27 +61,27 @@ environment:
 **Rollback:** `DROP USER 'tmail_provisioner'@'localhost';`
 
 The exact same grants run in the dev/test MariaDB (`docker/mariadb-dev-init.sql`), so the test suite
-already proves TMail works with nothing more than this.
+already proves Techomato Email works with nothing more than this.
 
-## 2. Dovecot: a master user restricted to the TMail containers
+## 2. Dovecot: a master user restricted to the Techomato Email containers
 
 **Why it's needed.**
 * A new mailbox only gets its Maildir and default folders (Drafts, Sent, Junk, Trash, Archive)
   when someone logs in over IMAP.
-* From Phase 3 the API reads mail on the user's behalf. A master user does both without TMail ever
+* From Phase 3 the API reads mail on the user's behalf. A master user does both without Techomato Email ever
   keeping user passwords.
 
 **How it's restricted.**
-* **Network:** the account only works from the TMail Docker subnet (`allow_nets`), so it is useless
+* **Network:** the account only works from the Techomato Email Docker subnet (`allow_nets`), so it is useless
   from the internet even if the password leaks.
 * **Service:** IMAP (reading) and SMTP (sending through 587). The trick (below) makes it fail for
   POP3 and everything else.
 * **Login format:** it only applies when the login contains the separator, as in
   `user@techomato.com*tmail-master`. Normal logins never consult it.
 * **Target must exist:** `pass = yes` still requires the target mailbox to exist in the normal
-  passdb, so a disabled TMail account cannot be entered.
+  passdb, so a disabled Techomato Email account cannot be entered.
 * **Storage:** the password is a 48-char random secret, kept hashed in a root-only file on the
-  server and in TMail's `.env`. It is never in git.
+  server and in Techomato Email's `.env`. It is never in git.
 
 ### 2a. `/etc/dovecot/conf.d/10-auth.conf`
 
@@ -107,13 +107,13 @@ passdb {
 ```bash
 HASH=$(doveadm pw -s SHA512-CRYPT -p '<random-48-chars>')
 echo "tmail-master:${HASH}::::::allow_nets=172.30.0.0/24" | sudo tee /etc/dovecot/master-users-imap
-# Postfix 587 asks Dovecot with service=smtp: same entry, so TMail can send as the signed-in user.
+# Postfix 587 asks Dovecot with service=smtp: same entry, so Techomato Email can send as the signed-in user.
 sudo cp /etc/dovecot/master-users-imap /etc/dovecot/master-users-smtp
 sudo chown root:dovecot /etc/dovecot/master-users-{imap,smtp} && sudo chmod 640 /etc/dovecot/master-users-{imap,smtp}
 sudo doveconf -n >/dev/null && sudo systemctl reload dovecot
 ```
 
-`172.30.0.0/24` is the fixed subnet TMail's compose network will use (Phase 7), chosen to avoid
+`172.30.0.0/24` is the fixed subnet Techomato Email's compose network will use (Phase 7), chosen to avoid
 Docker's default 172.17–172.29 ranges. Tell me if it clashes with anything on the VM.
 
 ### 2d. Checks after applying
@@ -123,7 +123,7 @@ Docker's default 172.17–172.29 ranges. Tell me if it clashes with anything on 
 doveadm auth test -x service=imap -x rip=172.30.0.10 'koushik.mallik@techomato.com*tmail-master' '<pw>'
 # must FAIL: wrong network
 doveadm auth test -x service=imap -x rip=203.0.113.5 'koushik.mallik@techomato.com*tmail-master' '<pw>'
-# must succeed: Postfix 587 SASL, from the TMail network
+# must succeed: Postfix 587 SASL, from the Techomato Email network
 doveadm auth test -x service=smtp -x rip=172.30.0.10 'koushik.mallik@techomato.com*tmail-master' '<pw>'
 # must FAIL: wrong service
 doveadm auth test -x service=pop3 -x rip=172.30.0.10 'koushik.mallik@techomato.com*tmail-master' '<pw>'
@@ -138,7 +138,7 @@ affected, because master passdbs are only consulted for logins that contain `*`.
 
 ## 3. Networking: containers → host Dovecot
 
-* Compose maps `mail.techomato.com` to `172.30.0.1`, the TMail network's gateway, which is the host
+* Compose maps `mail.techomato.com` to `172.30.0.1`, the Techomato Email network's gateway, which is the host
   itself (`extra_hosts`). The API connects to `mail.techomato.com:993`, so the Let's Encrypt
   certificate verifies normally. Sending uses `mail.techomato.com:587` the same way.
 * 993 and 587 are already public (runbook), so no firewall change is needed.
@@ -151,9 +151,9 @@ affected, because master passdbs are only consulted for logins that contain `*`.
     special_use = \Archive
   }
   ```
-  This lets IMAP clients (Thunderbird, iOS) recognise TMail's Archive folder. Without it, Archive
+  This lets IMAP clients (Thunderbird, iOS) recognise Techomato Email's Archive folder. Without it, Archive
   still works as a normal folder.
-* **Quota enforcement.** TMail stores a per-user quota (default 1024 MB) but cannot enforce it.
+* **Quota enforcement.** Techomato Email stores a per-user quota (default 1024 MB) but cannot enforce it.
   Enforcing it needs Dovecot's `quota` plugin (`mail_plugins = $mail_plugins quota`, `imap_quota`
   for IMAP, plus a `quota` user field from SQL). That would change `user_query`, so I'd propose it
   separately, in Phase 3 or later, with its own review.
@@ -171,7 +171,7 @@ from `172.30.0.0/24`. See `docs/PHASE4_SERVER_CHANGES.md`.
 
 1. You run the read-only commands at the top and send me the output.
 2. You apply §1 (MariaDB user) and §2 (master user) and run the §2d checks.
-3. Phase 7 deploys TMail with the socket mount, subnet and `extra_hosts`.
+3. Phase 7 deploys Techomato Email with the socket mount, subnet and `extra_hosts`.
 4. Smoke test: register a test account, then check `virtual_users`, that the Maildir and folders
    exist under `/var/vmail/techomato.com/<user>/Maildir`, and that IMAP login works with its
-   password. Then delete the test account through TMail; the row stays, with a disabled hash.
+   password. Then delete the test account through Techomato Email; the row stays, with a disabled hash.

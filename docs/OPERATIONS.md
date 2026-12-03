@@ -1,4 +1,4 @@
-# Running TMail
+# Running Techomato Email
 
 All commands run from `/opt/tmail/techomato-mail-api`. To keep them short:
 
@@ -6,13 +6,13 @@ All commands run from `/opt/tmail/techomato-mail-api`. To keep them short:
 alias tm='sudo docker compose -f docker-compose.prod.yml --env-file .env.production'
 ```
 
-## What TMail owns, and what it doesn't
+## What Techomato Email owns, and what it doesn't
 
 | Data | Owner | Backed up by |
 |---|---|---|
-| Accounts, sessions, audit log, contacts, send queue (Postgres `pgdata`) | TMail | `scripts/backup.sh` |
-| Rate-limit counters, send quotas, Celery queue (Redis) | TMail | Not needed. It is disposable. |
-| Mail (Maildir `/var/vmail`) and mailboxes (MariaDB `mailserver`) | The mail server | **Your existing server backups.** TMail never deletes mail data. |
+| Accounts, sessions, audit log, contacts, send queue (Postgres `pgdata`) | Techomato Email | `scripts/backup.sh` |
+| Rate-limit counters, send quotas, Celery queue (Redis) | Techomato Email | Not needed. It is disposable. |
+| Mail (Maildir `/var/vmail`) and mailboxes (MariaDB `mailserver`) | The mail server | **Your existing server backups.** Techomato Email never deletes mail data. |
 | TLS certificates for the API (`letsencrypt` volume) | Traefik | Not needed. They are re-issued automatically. |
 
 ## Backups
@@ -31,17 +31,17 @@ sudo crontab -e
 ## Restore and disaster recovery
 
 * **Bad data or a bad migration:** run `sudo scripts/restore.sh /var/backups/tmail/<file>.dump`. It asks for confirmation, stops the app, restores in one transaction and flushes Redis. Everyone has to sign in again.
-* **Lost VM:** first rebuild the mail server from its own backups. Then follow DEPLOYMENT.md, restore the latest TMail dump, and start.
+* **Lost VM:** first rebuild the mail server from its own backups. Then follow DEPLOYMENT.md, restore the latest Techomato Email dump, and start.
 * **After restoring an older dump:** accounts registered after the dump still have mailboxes in
-  MariaDB, but TMail no longer knows them. Their addresses stay unavailable for sign-up (TMail checks
+  MariaDB, but Techomato Email no longer knows them. Their addresses stay unavailable for sign-up (Techomato Email checks
   MariaDB), so nobody can take them over. Mail in those mailboxes is untouched. Re-creating those
-  TMail accounts is a manual job. Ask the people affected first.
+  Techomato Email accounts is a manual job. Ask the people affected first.
 
 ## Monitoring
 
 | Check | How | Alert when |
 |---|---|---|
-| The API is up | external monitor (e.g. UptimeRobot) on `https://api.tmail.techomato.com/api/v1/health/live` | not 200 for 2 minutes |
+| The API is up | external monitor (e.g. UptimeRobot) on `https://api.email.techomato.com/api/v1/health/live` | not 200 for 2 minutes |
 | Dependencies | `tm exec api python -c "import urllib.request as u;print(u.urlopen('http://127.0.0.1:8000/api/v1/health/ready').read())"` | any `down` |
 | Containers | `tm ps` | anything not `running (healthy)` |
 | Backups | `tail /var/log/tmail-backup.log` | no `backup ok` today |
@@ -50,7 +50,7 @@ sudo crontab -e
 
 Logs: run `tm logs -f api worker` for the app (JSON lines) and `tm logs traefik` for access logs. Request headers are dropped, so cookies never reach the logs. Docker rotates each container's log at 20 MB × 5 files.
 
-TMail mail goes through the normal 587 service; its SASL logins name the master user:
+Techomato Email mail goes through the normal 587 service; its SASL logins name the master user:
 `journalctl -u postfix --since today | grep tmail-master`.
 
 ## Updating
@@ -63,15 +63,15 @@ Migrations run automatically (the `migrate` service). To pick up base-image secu
 
 ## Accounts
 
-Nobody can sign up. TMail is for Techomato employees, and only admins create accounts:
+Nobody can sign up. Techomato Email is for Techomato employees, and only admins create accounts:
 **Admin console → Users → New user** with the employee's name, their @techomato.com address and a personal
-recovery email. TMail emails that address: the account is ready, with a link to verify it and choose a
+recovery email. Techomato Email emails that address: the account is ready, with a link to verify it and choose a
 password. The link works once and expires after `EMAIL_VERIFICATION_TTL_HOURS` (24 by default). The mailbox
 is created in MariaDB only when the employee sets the password. If the link expired, open the user and click
 **Resend setup email**; the old link stops working.
 
 Addresses that already have a mailbox on the mail server can't be created again. Those employees sign in
-with their existing mailbox password, and TMail links the account at first sign-in.
+with their existing mailbox password, and Techomato Email links the account at first sign-in.
 
 The first admin: sign in with an existing mailbox, then
 `docker compose run --rm api python -m app.cli set-role <username> super_admin`.
@@ -100,13 +100,13 @@ Edit `.env.production`, then run `tm up -d` (containers are recreated with the n
 
 **Sign-in brute force:** the Abuse view lists failed logins by IP and account. Per-account and per-IP limits are already in place. For a persistent source, block it at the Oracle security list.
 
-**Mail isn't arriving in TMail** but other clients see it: the IMAP IDLE watcher may be reconnecting. Check `tm logs api | grep idle`. A page reload always shows the current state.
+**Mail isn't arriving in Techomato Email** but other clients see it: the IMAP IDLE watcher may be reconnecting. Check `tm logs api | grep idle`. A page reload always shows the current state.
 
 **Sends stuck in "queued":** run `tm logs worker` and `tm ps worker`. The outbox holds the message, and it is sent when the worker comes back.
 
 **Undo after a mistaken admin action:** every admin change is in the audit log with its old value.
 Reverse it in the console. There is no bulk undo.
 
-## Removing TMail
+## Removing Techomato Email
 
-`tm down` stops everything and keeps the volumes. `tm down -v` also deletes TMail's Postgres data, so back it up first. Then revert the Phase 4 and Phase 2 server changes, using the rollback sections of those docs. Mail and mailboxes are not affected.
+`tm down` stops everything and keeps the volumes. `tm down -v` also deletes Techomato Email's Postgres data, so back it up first. Then revert the Phase 4 and Phase 2 server changes, using the rollback sections of those docs. Mail and mailboxes are not affected.

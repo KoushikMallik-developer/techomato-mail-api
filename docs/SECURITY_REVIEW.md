@@ -1,4 +1,4 @@
-# TMail security review
+# Techomato Email security review
 
 Scope: `techomato-mail-api`, `techomato-mail-app`, and the proposed server changes (Phase 2 and Phase 4
 docs). Status as of the end of Phase 7. "Tested" means an automated test covers it. Anything that
@@ -16,13 +16,13 @@ can only be checked on the real server is listed in [Not verified](#not-verified
 ## Controls
 
 ### Sessions and CSRF
-* HttpOnly, Secure, SameSite=Lax cookies (`tmail_access` 15 min, `tmail_refresh` 30 days, path-scoped). No token is ever readable by JavaScript. *Tested.*
+* HttpOnly, Secure, SameSite=Lax cookies (`techomato_access` 15 min, `techomato_refresh` 30 days, path-scoped). No token is ever readable by JavaScript. *Tested.*
 * The refresh token rotates on every use. Reusing an old one revokes the whole session and is audited. *Tested.*
-* Requests that change state need `X-Requested-With: TMail` and a double-submit `X-CSRF-Token`. CORS allows only the configured origins, with credentials. *Tested.*
+* Requests that change state need `X-Requested-With: Techomato Email` and a double-submit `X-CSRF-Token`. CORS allows only the configured origins, with credentials. *Tested.*
 * WebSocket: browsers don't apply CORS to WebSockets, so the `Origin` header must match `CORS_ORIGINS` (otherwise close code 4403). The session is checked again every 60 s, so a revoked session is closed (4401). *Tested.*
 
 ### Passwords and accounts
-* Argon2id for TMail passwords. The mailbox password is stored only as Dovecot SHA512-CRYPT. No plaintext passwords anywhere, in either database. *Tested.*
+* Argon2id for Techomato Email passwords. The mailbox password is stored only as Dovecot SHA512-CRYPT. No plaintext passwords anywhere, in either database. *Tested.*
 * Login rate limits per IP and per account (5 failures per 15 min). Limits on forgotten-password. *Tested.*
 * No self sign-up: only admins create accounts, and every creation is audited. A new account has a random, unknown
   password and stays pending until the employee opens the single-use, expiring setup link sent to the recovery email
@@ -75,12 +75,12 @@ can only be checked on the real server is listed in [Not verified](#not-verified
 
 ## Known limitations
 
-1. **Mailbox quota is advisory.** TMail shows usage and stores a quota, but Dovecot doesn't enforce it
+1. **Mailbox quota is advisory.** Techomato Email shows usage and stores a quota, but Dovecot doesn't enforce it
    unless the quota plugin is configured. Enforcing it is a server change; not proposed yet.
 2. **The master user is a powerful credential.** Anyone who has it and can connect from `172.30.0.0/24` can read every mailbox. That is the trade-off of the design you approved; `allow_nets` and the firewall limit it to the containers. Rotate it as described in OPERATIONS.md.
 3. **No 2FA.** It isn't built yet. It is the most valuable next security feature.
-4. **No per-message spam scoring on send.** Rspamd scores outbound mail at Postfix. TMail doesn't see the score, so a failed send shows a generic error.
-5. **No antivirus scanning of attachments** in TMail. It is only scanned if Rspamd is configured to scan.
+4. **No per-message spam scoring on send.** Rspamd scores outbound mail at Postfix. Techomato Email doesn't see the score, so a failed send shows a generic error.
+5. **No antivirus scanning of attachments** in Techomato Email. It is only scanned if Rspamd is configured to scan.
 6. **The rich-text editor uses `execCommand`.** It works in current browsers but is deprecated. Output is sanitised on the server anyway.
 7. **Sessions in other browsers** are listed and can be revoked, but they aren't bound to device or IP.
 
@@ -92,4 +92,4 @@ These can only be verified on the real server, after approval:
 * A master login to 587 from outside 172.30.0.0/24 is refused (`master-users-smtp`, `allow_nets`).
 * The iptables rules and the Oracle security list.
 * Traefik ACME issuance, the TLS settings, and HSTS behaviour.
-* End-to-end delivery through Rspamd and Brevo (SPF/DKIM/DMARC alignment of TMail mail).
+* End-to-end delivery through Rspamd and Brevo (SPF/DKIM/DMARC alignment of Techomato Email mail).

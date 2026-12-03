@@ -162,6 +162,15 @@ async def test_open_message_sanitises_marks_read_and_inlines_cid_images(client: 
     assert r.status_code == 404
 
 
+async def test_message_source_is_plain_text_and_stays_unread(client: AsyncClient, mailbox: str) -> None:
+    append(mailbox, "INBOX", make("Raw", text="hello"))
+    uid = (await page(client))["messages"][0]["uid"]
+    r = await client.get(f"/api/v1/mail/messages/{uid}/source", params={"folder": "INBOX"})
+    assert r.status_code == 200 and b"Subject: Raw" in r.content and r.headers["content-type"].startswith("text/plain")
+    assert not (await page(client))["messages"][0]["seen"]
+    assert (await client.get("/api/v1/mail/messages/999/source", params={"folder": "INBOX"})).status_code == 404
+
+
 async def test_plain_text_message_is_escaped_and_linkified(client: AsyncClient, mailbox: str) -> None:
     append(mailbox, "INBOX", make("Plain", text="<b>not bold</b>\nsee https://example.org/x?a=1&b=2."))
     uid = (await page(client))["messages"][0]["uid"]

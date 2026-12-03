@@ -149,7 +149,7 @@ def outbox() -> AsyncIterator[FakeOutbox]:
 @pytest_asyncio.fixture
 async def client(outbox: FakeOutbox) -> AsyncIterator[AsyncClient]:
     async with AsyncClient(transport=ASGITransport(app=app, client=("10.0.0.1", 1234)), base_url="http://test",
-                           headers={"X-Requested-With": "TMail", "User-Agent": "pytest"}) as c:
+                           headers={"X-Requested-With": "Techomato Email", "User-Agent": "pytest"}) as c:
         yield c
 
 

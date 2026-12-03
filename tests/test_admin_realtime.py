@@ -39,7 +39,7 @@ async def sign_in(client: AsyncClient, username: str) -> None:
 @pytest_asyncio.fixture
 async def other_client() -> AsyncIterator[AsyncClient]:
     async with AsyncClient(transport=ASGITransport(app=app, client=("10.0.0.2", 1234)), base_url="http://test",
-                           headers={"X-Requested-With": "TMail", "User-Agent": "pytest-2"}) as c:
+                           headers={"X-Requested-With": "Techomato Email", "User-Agent": "pytest-2"}) as c:
         yield c
 
 
@@ -74,7 +74,7 @@ class Socket:
 
 
 def cookie(client: AsyncClient) -> str:
-    return f"tmail_access={client.cookies.get('tmail_access')}"
+    return f"techomato_access={client.cookies.get('techomato_access')}"
 
 
 # ---------- WebSocket ----------
@@ -95,7 +95,7 @@ async def test_websocket_rejects_foreign_origin_and_anonymous(client: AsyncClien
     await sign_in(client, "wsuser")
     ws = Socket(cookie(client), origin="https://evil.example")
     assert await ws.open() == {"type": "websocket.close", "code": 4403, "reason": ""}
-    ws = Socket("tmail_access=garbage")
+    ws = Socket("techomato_access=garbage")
     assert (await ws.open())["code"] == 4401
 
 

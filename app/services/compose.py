@@ -130,7 +130,7 @@ class ComposeService:
         if data.in_reply_to:
             msg["In-Reply-To"] = data.in_reply_to
             msg["References"] = f"{data.references or ''} {data.in_reply_to}".strip()
-        msg["User-Agent"] = "TMail"
+        msg["User-Agent"] = "Techomato Email"
         body = sanitize_html(data.html)
         msg.set_content(html_to_text(body))
         msg.add_alternative(f"<!doctype html><html><body>{body}</body></html>", subtype="html")

@@ -165,6 +165,12 @@ def get_attachments(conn: imaplib.IMAP4, folder: str, uid: int, indexes: list[in
     return found  # type: ignore[return-value]
 
 
+def get_source(conn: imaplib.IMAP4, folder: str, uid: int) -> bytes:
+    """The raw RFC 822 message, read without marking it seen."""
+    _select(conn, folder, readonly=True)
+    return _fetch_raw(conn, uid, peek=True)[0]
+
+
 def get_attachment(conn: imaplib.IMAP4, folder: str, uid: int, index: int) -> tuple[str, bytes]:
     return get_attachments(conn, folder, uid, [index])[0]
 
@@ -330,6 +336,9 @@ class MailService:
 
     async def attachment(self, folder: str, uid: int, index: int) -> tuple[str, bytes]:
         return await self._run(get_attachment, folder, uid, index)
+
+    async def source(self, folder: str, uid: int) -> bytes:
+        return await self._run(get_source, folder, uid)
 
     async def set_flags(self, folder: str, uids: list[int], seen: bool | None, flagged: bool | None) -> None:
         await self._run(set_flags, folder, uids, seen, flagged)

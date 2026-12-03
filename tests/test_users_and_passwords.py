@@ -36,7 +36,7 @@ async def test_profile_rejects_bad_values_and_protected_fields(client: AsyncClie
 async def test_change_password_signs_out_other_devices(client: AsyncClient, outbox: FakeOutbox) -> None:
     await create_user(client, outbox)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
-                           headers={"X-Requested-With": "TMail"}) as other:
+                           headers={"X-Requested-With": "Techomato Email"}) as other:
         await login(other)
         csrf = await login(client)
         r = await client.post("/api/v1/auth/change-password", headers={"X-CSRF-Token": csrf},

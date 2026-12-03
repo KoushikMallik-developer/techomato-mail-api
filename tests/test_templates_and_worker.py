@@ -8,7 +8,7 @@ from app.worker import tasks
 def test_templates_escape_html_context() -> None:
     subject, text, html = render("account_ready", {"name": "<script>x</script>", "address": "a@techomato.com",
                                                    "link": "http://app.test/activate?token=abc", "hours": 24})
-    assert subject == "Your TMail account is ready"
+    assert subject == "Your Techomato Email account is ready"
     assert "<script>" in text  # plain text is not HTML
     assert "<script>" not in html and "&lt;script&gt;" in html
     assert html.count('href="http://app.test/activate?token=abc"') == 2  # button + paste-able fallback
@@ -26,8 +26,8 @@ def test_templates_support_dark_mode() -> None:
 
 def test_templates_fit_phones_and_outlook() -> None:
     _, _, html = render("launch", {"name": "K", "email": "k@techomato.com", "reply_to": "k@techomato.com",
-                                   "app_url": "https://tmail.techomato.com"})
-    assert '<html lang="en">' in html and "<title>Techomato Mail is live</title>" in html
+                                   "app_url": "https://email.techomato.com"})
+    assert '<html lang="en">' in html and "<title>Techomato Email is live</title>" in html
     assert "@media (max-width:480px){" in html and '<td class="m-pad t-b" style=' in html  # own + dark classes merged
     assert html.count('class="m-col t-tile"') == 4  # the card is the cell, so a row's cards match in height
     assert '<!--[if mso]><table role="presentation" width="600"' in html and "mso-hide:all" in html

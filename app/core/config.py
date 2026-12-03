@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False, env_ignore_empty=True)
 
     # --- application ---
-    app_name: str = "TMail"
+    app_name: str = "Techomato Email"
     environment: Literal["development", "test", "production"] = "development"
     secret_key: SecretStr = Field(min_length=32)
     log_level: str = "INFO"
@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     smtp_password: SecretStr | None = None
     smtp_starttls: bool = True
     smtp_timeout_seconds: int = 20
-    system_mail_from: str = "Techomato Mail <no-reply@techomato.com>"
+    system_mail_from: str = "Techomato Email <no-reply@techomato.com>"
 
     # --- IMAP (mailbox access as the Dovecot master user) ---
     imap_host: str = "mail.techomato.com"

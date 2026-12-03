@@ -19,8 +19,8 @@ from app.services.jobs import JobQueue, get_jobs
 from app.services.notifications import EmailOutbox, get_outbox
 from app.services.users import UserService
 
-ACCESS_COOKIE = "tmail_access"
-REFRESH_COOKIE = "tmail_refresh"
+ACCESS_COOKIE = "techomato_access"
+REFRESH_COOKIE = "techomato_refresh"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 _redis: Redis | None = None

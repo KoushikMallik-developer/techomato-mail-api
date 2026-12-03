@@ -14,7 +14,7 @@ API = "/api/v1/auth"
 async def raw_client(cookie: str) -> AsyncClient:
     """A client without a cookie jar, to replay a specific cookie value."""
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
-                       headers={"X-Requested-With": "TMail", "Cookie": cookie})
+                       headers={"X-Requested-With": "Techomato Email", "Cookie": cookie})
 
 
 @pytest.mark.parametrize("identifier", ["john.doe", "JOHN.DOE@techomato.com"])
@@ -25,8 +25,8 @@ async def test_login_sets_httponly_cookies(client: AsyncClient, outbox: FakeOutb
     assert r.json()["user"]["email"] == "john.doe@techomato.com"
     assert "password_hash" not in r.json()["user"]
     cookies = r.headers.get_list("set-cookie")
-    access = next(c for c in cookies if c.startswith("tmail_access="))
-    refresh = next(c for c in cookies if c.startswith("tmail_refresh="))
+    access = next(c for c in cookies if c.startswith("techomato_access="))
+    refresh = next(c for c in cookies if c.startswith("techomato_refresh="))
     assert "HttpOnly" in access and "SameSite=lax" in access
     assert "Path=/api/v1/auth" in refresh and "HttpOnly" in refresh
     assert (await client.get("/api/v1/users/me")).status_code == 200
@@ -74,10 +74,10 @@ async def test_suspended_user_cannot_log_in_and_loses_access(client: AsyncClient
 async def test_refresh_rotates_token(client: AsyncClient, outbox: FakeOutbox) -> None:
     await create_user(client, outbox)
     await login(client)
-    old = client.cookies.get("tmail_refresh")
+    old = client.cookies.get("techomato_refresh")
     r = await client.post(f"{API}/refresh")
     assert r.status_code == 200, r.text
-    assert client.cookies.get("tmail_refresh") != old
+    assert client.cookies.get("techomato_refresh") != old
     assert r.json()["csrf_token"]
 
 
@@ -86,10 +86,10 @@ async def test_refresh_reuse_after_grace_revokes_session(client: AsyncClient, ou
     monkeypatch.setattr(get_settings(), "refresh_reuse_grace_seconds", 0)
     await create_user(client, outbox)
     await login(client)
-    stolen = client.cookies.get("tmail_refresh")
+    stolen = client.cookies.get("techomato_refresh")
     assert (await client.post(f"{API}/refresh")).status_code == 200
 
-    async with await raw_client(f"tmail_refresh={stolen}") as attacker:
+    async with await raw_client(f"techomato_refresh={stolen}") as attacker:
         r = await attacker.post(f"{API}/refresh")
     assert r.json()["error"]["code"] == "session_expired"
     # the legitimate holder is signed out too — the whole session is burned
@@ -100,9 +100,9 @@ async def test_refresh_reuse_after_grace_revokes_session(client: AsyncClient, ou
 async def test_refresh_race_within_grace_keeps_session(client: AsyncClient, outbox: FakeOutbox) -> None:
     await create_user(client, outbox)
     await login(client)
-    old = client.cookies.get("tmail_refresh")
+    old = client.cookies.get("techomato_refresh")
     assert (await client.post(f"{API}/refresh")).status_code == 200
-    async with await raw_client(f"tmail_refresh={old}") as other_tab:
+    async with await raw_client(f"techomato_refresh={old}") as other_tab:
         r = await other_tab.post(f"{API}/refresh")
     assert r.json()["error"]["code"] == "refresh_raced"
     assert (await client.get("/api/v1/users/me")).status_code == 200
@@ -116,11 +116,11 @@ async def test_refresh_without_cookie(client: AsyncClient) -> None:
 async def test_logout_revokes_session(client: AsyncClient, outbox: FakeOutbox) -> None:
     await create_user(client, outbox)
     csrf = await login(client)
-    access = client.cookies.get("tmail_access")
+    access = client.cookies.get("techomato_access")
     r = await client.post(f"{API}/logout", headers={"X-CSRF-Token": csrf})
     assert r.status_code == 204
     # even a copy of the still-unexpired JWT no longer works
-    async with await raw_client(f"tmail_access={access}") as c:
+    async with await raw_client(f"techomato_access={access}") as c:
         assert (await c.get("/api/v1/users/me")).status_code == 401
 
 
@@ -128,7 +128,7 @@ async def test_session_listing_and_remote_revoke(client: AsyncClient, outbox: Fa
     await create_user(client, outbox)
     await login(client)  # device A
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
-                           headers={"X-Requested-With": "TMail", "User-Agent": "phone"}) as phone:
+                           headers={"X-Requested-With": "Techomato Email", "User-Agent": "phone"}) as phone:
         await login(phone)  # device B
         csrf = (await client.get(f"{API}/session")).json()["csrf_token"]
         sessions = (await client.get(f"{API}/sessions")).json()
@@ -144,7 +144,7 @@ async def test_cannot_revoke_someone_elses_session(client: AsyncClient, outbox: 
     await create_user(client, outbox)
     await create_user(client, outbox, username="mary.major", recovery_email="mary@example.org")
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
-                           headers={"X-Requested-With": "TMail"}) as mary:
+                           headers={"X-Requested-With": "Techomato Email"}) as mary:
         await login(mary, "mary.major")
         mary_session = (await mary.get(f"{API}/sessions")).json()[0]["id"]
         csrf = await login(client)

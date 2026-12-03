@@ -1,9 +1,9 @@
-# Deploying TMail
+# Deploying Techomato Email
 
 | Part | Where | URL |
 |---|---|---|
-| Web app (`techomato-mail-app`) | Vercel | `https://tmail.techomato.com` |
-| API, worker (with beat), Postgres, Redis, Traefik (`techomato-mail-api`) | the mail server (Oracle Cloud, Ubuntu 24.04), Docker Compose | `https://api.tmail.techomato.com` |
+| Web app (`techomato-mail-app`) | Vercel | `https://email.techomato.com` |
+| API, worker (with beat), Postgres, Redis, Traefik (`techomato-mail-api`) | the mail server (Oracle Cloud, Ubuntu 24.04), Docker Compose | `https://api.email.techomato.com` |
 | Postfix, Dovecot, Rspamd, MariaDB | the mail server, **unchanged**, on the host | — |
 
 The browser talks only to Vercel and to the API. The API is the only thing that talks to the mail
@@ -27,11 +27,11 @@ I won't guess these:
    `--standalone` mode on port 80, so Traefik binds **443 only** and gets its own certificate over 443
    (TLS-ALPN). Port 443 is already open in the host firewall and nothing listens on it. Confirm that before the first
    start: `sudo ss -ltnp '( sport = :443 )'` should print nothing.
-2. **DNS:** create `api.tmail.techomato.com A 137.23.56.81`, and `tmail.techomato.com` as Vercel instructs
+2. **DNS:** create `api.email.techomato.com A 137.23.56.81`, and `email.techomato.com` as Vercel instructs
    (CNAME `cname.vercel-dns.com`).
 3. **Oracle security list / iptables:** 443 must be open to the internet. 993 and 587 are already
    public, so nothing else changes.
-4. **Memory (1 GB VM).** TMail runs as one API process, one worker process (two threads, with the
+4. **Memory (1 GB VM).** Techomato Email runs as one API process, one worker process (two threads, with the
    scheduler built in), a small Postgres, Redis and Traefik. Idle measurements in dev:
 
    | Service | Idle | Limit |
@@ -87,7 +87,7 @@ The first start creates the `172.30.0.0/24` network.
 ## 3. Verify
 
 ```bash
-curl -s https://api.tmail.techomato.com/api/v1/health/live      # {"status":"ok"}
+curl -s https://api.email.techomato.com/api/v1/health/live      # {"status":"ok"}
 # Readiness checks Postgres, Redis, IMAP and MariaDB. Traefik returns 403 for it from outside; run it from inside:
 sudo docker compose -f docker-compose.prod.yml exec api python -c \
   "import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready').read().decode())"
@@ -101,7 +101,7 @@ Then, in the browser:
 4. On the server, `journalctl -u postfix | grep 'tmail-master'` shows the SASL login; the same queue
    id should end with `status=sent` via Brevo.
 5. The message arrives in Thunderbird or any IMAP client too. The Sent copy is in Sent.
-6. Reply from an external account. The new mail appears in TMail without reloading (IMAP IDLE →
+6. Reply from an external account. The new mail appears in Techomato Email without reloading (IMAP IDLE →
    WebSocket).
 
 ## 4. Frontend on Vercel
@@ -109,17 +109,17 @@ Then, in the browser:
 Import `techomato-mail-app`, framework *Vite*. Set these environment variables (they are public):
 
 ```
-VITE_API_BASE_URL=https://api.tmail.techomato.com/api/v1
+VITE_API_BASE_URL=https://api.email.techomato.com/api/v1
 VITE_MAIL_DOMAIN=techomato.com
 ```
 
-`vercel.json` already sets the CSP, which allows `connect-src https://api.tmail.techomato.com
-wss://api.tmail.techomato.com`. If you change the API domain, change it there too.
+`vercel.json` already sets the CSP, which allows `connect-src https://api.email.techomato.com
+wss://api.email.techomato.com`. If you change the API domain, change it there too.
 
 ## 5. Make yourself an admin
 
-Existing mailboxes sign in to TMail with their current mailbox password, with no invite needed. On the
-first sign-in, TMail checks the password against the `virtual_users` hash (read-only) and links a TMail
+Existing mailboxes sign in to Techomato Email with their current mailbox password, with no invite needed. On the
+first sign-in, Techomato Email checks the password against the `virtual_users` hash (read-only) and links a Techomato Email
 account to that row. Sign in with your own mailbox, then promote it:
 
 ```bash
@@ -129,12 +129,12 @@ sudo docker compose -f docker-compose.prod.yml --env-file .env.production exec a
 
 What linked accounts should know:
 
-* **Password changes:** changing the password in TMail also changes the mailbox password (Thunderbird
-  etc.). A password changed by hand in MariaDB is **not** picked up by TMail.
-* **Suspend only closes TMail.** For linked accounts it never touches the MariaDB row, so Thunderbird
-  and 587 keep working. Linked accounts can't delete themselves in TMail (they would be locked out of
-  TMail for good while the mailbox lives on). To block the mailbox itself (e.g. it is sending spam), change its
-  password in MariaDB (runbook) **and** suspend it in TMail. Unsuspending later keeps your new password.
+* **Password changes:** changing the password in Techomato Email also changes the mailbox password (Thunderbird
+  etc.). A password changed by hand in MariaDB is **not** picked up by Techomato Email.
+* **Suspend only closes Techomato Email.** For linked accounts it never touches the MariaDB row, so Thunderbird
+  and 587 keep working. Linked accounts can't delete themselves in Techomato Email (they would be locked out of
+  Techomato Email for good while the mailbox lives on). To block the mailbox itself (e.g. it is sending spam), change its
+  password in MariaDB (runbook) **and** suspend it in Techomato Email. Unsuspending later keeps your new password.
 * **No recovery email:** they start without one, so "forgot password" can't email them. Reset their
   mailbox the usual way (runbook).
 
@@ -155,6 +155,6 @@ checking out the previous tag and restoring the backup taken just before.
 ## 7. What this deployment does not touch
 
 `/etc/postfix/main.cf`, Rspamd, the MariaDB schema, Maildir contents, existing mailboxes, and the
-mail TLS certificates. Removing TMail completely:
+mail TLS certificates. Removing Techomato Email completely:
 `docker compose -f docker-compose.prod.yml down`, then revert the two approved server changes. Mail
 keeps flowing throughout.

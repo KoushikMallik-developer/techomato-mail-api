@@ -1,4 +1,4 @@
-"""Admin → launch letter: one message per recipient, signed by the admin, sent as "Techomato Mail"."""
+"""Admin → launch letter: one message per recipient, signed by the admin, sent as "Techomato Email"."""
 
 from unittest.mock import MagicMock, patch
 
@@ -37,31 +37,31 @@ async def test_launch_letter_rejects_bad_input_and_non_admins(client: AsyncClien
 
 def test_launch_letter_has_signature_and_sender() -> None:
     ctx = {"name": "Koushik <M>", "email": "k@techomato.com", "reply_to": "k@techomato.com",
-           "app_url": "https://tmail.techomato.com"}
+           "app_url": "https://email.techomato.com"}
     subject, text, html = render("launch", ctx)
-    assert subject == "Techomato Mail is live"
-    assert "Founder and Tech Admin\nTechomato\n" in text and "https://tmail.techomato.com" in text
+    assert subject == "Techomato Email is live"
+    assert "Founder and Tech Admin\nTechomato\n" in text and "https://email.techomato.com" in text
     assert "support@techomato.com" in text and 'href="mailto:support@techomato.com"' in html
     assert "Koushik &lt;M&gt;" in html and "<M>" not in html  # escaped
-    assert "/email/tmail-logo.png" in html and ">Open TMail" in html
-    assert 'href="https://tmail.techomato.com"' in html and "Live and private" in html
+    assert "/email/tmail-logo.png" in html and ">Open Techomato Email" in html
+    assert 'href="https://email.techomato.com"' in html and "Live and private" in html
 
 
 def test_sender_name_keeps_system_address_and_sets_reply_to() -> None:
     smtp = MagicMock()
     with patch("app.mail.system_mail.smtplib.SMTP") as cls:
         cls.return_value.__enter__.return_value = smtp
-        send_system_mail("a@example.org", "s", "t", "<p>t</p>", from_name="Techomato Mail", reply_to="k@techomato.com")
+        send_system_mail("a@example.org", "s", "t", "<p>t</p>", from_name="Techomato Email", reply_to="k@techomato.com")
     msg = smtp.send_message.call_args[0][0]
-    assert msg["From"] == "Techomato Mail <no-reply@techomato.com>"
+    assert msg["From"] == "Techomato Email <no-reply@techomato.com>"
     assert msg["Reply-To"] == "k@techomato.com"
 
 
 async def test_preview_is_the_real_letter(client: AsyncClient, outbox: FakeOutbox) -> None:
     await as_admin(client, outbox)
     body = (await client.get(URL + "/preview")).json()
-    assert body["from"] == "Techomato Mail <no-reply@techomato.com>"
-    assert body["reply_to"].endswith("@techomato.com") and body["subject"] == "Techomato Mail is live"
+    assert body["from"] == "Techomato Email <no-reply@techomato.com>"
+    assert body["reply_to"].endswith("@techomato.com") and body["subject"] == "Techomato Email is live"
     assert "Founder and Tech Admin<br>Techomato" in body["html"]
 
 

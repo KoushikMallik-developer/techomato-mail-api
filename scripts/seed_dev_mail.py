@@ -1,7 +1,7 @@
 """DEV ONLY: fill a mailbox in the dovecot-dev container with sample mail so the UI has something to show.
 Messages are APPENDed over IMAP; nothing is sent. Refuses to run unless IMAP_HOST is a dev container.
 
-    docker compose exec api python -m scripts.seed_dev_mail <address of a TMail account in dev>
+    docker compose exec api python -m scripts.seed_dev_mail <address of a Techomato Email account in dev>
 """
 
 import base64
@@ -20,7 +20,8 @@ PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4
 
 SAMPLES = [
     ("INBOX", "Priya Raman <priya@acme.example>", "Q4 roadmap review — notes inside", "\\Flagged",
-     "Hi Koushik,\n\nThanks for joining today. Notes:\n\n1. Ship TMail beta by Jan 15\n2. Load test IMAP pool\n"
+     "Hi Koushik,\n\nThanks for joining today. Notes:\n\n1. Ship Techomato Email beta by Jan 15\n"
+     "2. Load test IMAP pool\n"
      "3. Draft the onboarding email\n\nSlides: https://example.org/roadmap\n\nPriya", None, ["roadmap.pdf"]),
     ("INBOX", "GitHub <noreply@github.example>", "[techomato/tmail] Pull request #42 merged", "",
      "Your pull request was merged.", "<h2 style='font-family:sans-serif'>PR #42 merged</h2><p>The branch "

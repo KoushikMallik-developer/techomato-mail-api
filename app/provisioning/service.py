@@ -140,7 +140,7 @@ class ProvisioningService:
         user = await self.db.get(User, user_id)
         if not user:
             return "skipped"
-        if user.mailbox_external_id is not None and not user.mailbox_preexisting:  # theirs before TMail: keep it
+        if user.mailbox_external_id is not None and not user.mailbox_preexisting:  # theirs before this app: keep it
             await self.directory.set_password(user.mailbox_external_id, user.email, DISABLED_HASH)
         user.mailbox_status = MailboxStatus.DISABLED
         self.audit.record("mailbox.disabled", actor=user.id, target_type="mailbox", target_id=user.email)

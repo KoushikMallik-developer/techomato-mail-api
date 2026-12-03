@@ -85,7 +85,7 @@ class User(UUIDPk, Timestamps, Base):
     mailbox_password_hash: Mapped[str | None] = mapped_column(Text)
     # virtual_users.id of the row this app created — the only row it may ever update or delete.
     mailbox_external_id: Mapped[int | None] = mapped_column(Integer)
-    # The row existed before TMail (linked at first sign-in): TMail never deletes or disables it.
+    # The row existed before Techomato Email (linked at first sign-in): Techomato Email never deletes or disables it.
     mailbox_preexisting: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     mailbox_error: Mapped[str | None] = mapped_column(String(64))
     mailbox_provisioned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

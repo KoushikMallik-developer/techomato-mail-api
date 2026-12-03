@@ -33,7 +33,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level)
-    app = FastAPI(title="TMail API", version="0.1.0",
+    app = FastAPI(title="Techomato Email API", version="0.1.0",
                   docs_url=None if settings.is_production else "/docs",
                   redoc_url=None, openapi_url=None if settings.is_production else "/openapi.json",
                   lifespan=lifespan)
@@ -43,7 +43,7 @@ def create_app() -> FastAPI:
     async def csrf_and_headers(request: Request, call_next) -> Response:  # noqa: ANN001
         # A custom header can't be sent cross-origin without a CORS preflight, which only
         # CORS_ORIGINS pass — this blocks form-post CSRF on every endpoint, signed in or not.
-        if request.method in UNSAFE and request.headers.get("x-requested-with") != "TMail":
+        if request.method in UNSAFE and request.headers.get("x-requested-with") != "Techomato Email":
             return JSONResponse({"error": {"code": "csrf_failed", "message": "Missing X-Requested-With header.",
                                            "details": None}}, 403)
         response = await call_next(request)

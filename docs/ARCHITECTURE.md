@@ -1,17 +1,17 @@
-# TMail — Architecture
+# Techomato Email — Architecture
 
-TMail is Techomato's self-hosted webmail. It is a **modular monolith**: one FastAPI
+Techomato Email is Techomato's self-hosted webmail. It is a **modular monolith**: one FastAPI
 application (plus Celery workers running the same codebase) in front of the mail
 infrastructure that already runs on `mail.techomato.com`. It does not replace that infrastructure.
 
 ```
                          ┌───────────────────────────── Vercel ─────────────────────────────┐
-  Browser ──HTTPS──────▶ │  tmail.techomato.com   React + Vite SPA (static)                 │
+  Browser ──HTTPS──────▶ │  email.techomato.com   React + Vite SPA (static)                 │
      │                   └───────────────────────────────────────────────────────────────────┘
      │ HTTPS (fetch, credentials: include) + WSS
      ▼
 ┌──────────────────────── Oracle Cloud VM  (mail.techomato.com, 137.23.56.81) ────────────────────────┐
-│  Traefik (container) api.tmail.techomato.com :443 ──▶ api:8000                                       │
+│  Traefik (container) api.email.techomato.com :443 ──▶ api:8000                                       │
 │                                                                                                      │
 │  ┌─────────── docker network "tmail" (internal) ───────────┐        Existing host services           │
 │  │  api (FastAPI/uvicorn)  ─┐                              │        (unchanged, not containerised)   │
@@ -28,8 +28,8 @@ infrastructure that already runs on `mail.techomato.com`. It does not replace th
 
 | Piece | Where | Public? |
 |---|---|---|
-| SPA | Vercel, `https://tmail.techomato.com` | yes |
-| API + WebSocket | VM, behind Traefik (container), `https://api.tmail.techomato.com` | yes (443, and 80 for redirects) |
+| SPA | Vercel, `https://email.techomato.com` | yes |
+| API + WebSocket | VM, behind Traefik (container), `https://api.email.techomato.com` | yes (443, and 80 for redirects) |
 | PostgreSQL, Redis (app) | Docker, internal network, no published ports in production | **no** |
 | Postfix / Dovecot / MariaDB / Rspamd | host, already existing | as today |
 
@@ -92,7 +92,7 @@ The API never touches `/var/vmail` and never runs shell commands on the host.
 * **Maildir (Phase 2, built)** — Dovecot creates the Maildir itself on the first login. Default folders
   are created over IMAP (`CREATE` + `SUBSCRIBE`), so the API needs no filesystem access.
 * **How the API logs into a mailbox** — decided: a Dovecot *master user* (`<mailbox>*<master>`) with
-  `allow_nets` limited to the TMail Docker subnet. Proposal: `docs/PHASE2_SERVER_CHANGES.md`
+  `allow_nets` limited to the Techomato Email Docker subnet. Proposal: `docs/PHASE2_SERVER_CHANGES.md`
   (not applied until approved).
 
 In production, containers reach host services as `mail.techomato.com`, mapped to `host-gateway`, so
@@ -118,7 +118,7 @@ users.mailbox_status: not_provisioned → pending → ready
 account deleted → disabled (row kept, password set to an unusable hash)
 ```
 
-* **Mailbox hash.** Whenever TMail sees the plaintext password (register, reset, change), it also
+* **Mailbox hash.** Whenever Techomato Email sees the plaintext password (register, reset, change), it also
   stores a salted Dovecot hash in `users.mailbox_password_hash`. The default is
   `{SHA512-CRYPT}$6$rounds=100000$…`, matching `default_pass_scheme`. No plaintext is ever stored.
 * **Ownership.** A `virtual_users` row is "ours" only if its id equals `users.mailbox_external_id`,
@@ -147,12 +147,12 @@ row or the mail. Availability checks include existing `virtual_users` and alias 
 
 * **Passwords**: Argon2id (`argon2-cffi`, OWASP parameters). Policy: 10–128 chars, a letter and a
   digit, not containing the username, not on a common-password list.
-* **Access token**: JWT HS256, 15 min, claims `sub sid role typ`. HttpOnly cookie `tmail_access`.
+* **Access token**: JWT HS256, 15 min, claims `sub sid role typ`. HttpOnly cookie `techomato_access`.
   Every request re-checks the session row, so revocation is immediate.
-* **Refresh token**: 256-bit random, stored as SHA-256, 30 days, HttpOnly cookie `tmail_refresh`
+* **Refresh token**: 256-bit random, stored as SHA-256, 30 days, HttpOnly cookie `techomato_refresh`
   scoped to `/api/v1/auth`. Rotated on every use; re-use of a rotated token revokes the whole
   session (theft signal) unless it happens within a short grace window (parallel tabs).
-* **CSRF**: (1) every unsafe request must carry `X-Requested-With: TMail`, which forces a CORS
+* **CSRF**: (1) every unsafe request must carry `X-Requested-With: Techomato Email`, which forces a CORS
   preflight that only `CORS_ORIGINS` pass; (2) authenticated unsafe requests also carry
   `X-CSRF-Token = HMAC(secret, session_id)`, returned by login/refresh/session endpoints.
 * **RBAC**: `user | admin | super_admin`, enforced only on the backend (`require_role`).
@@ -177,7 +177,7 @@ row or the mail. Availability checks include existing `virtual_users` and alias 
 
 ## 8. Open questions
 
-1. Final hostnames — assumed `tmail.techomato.com` (SPA) and `api.tmail.techomato.com` (API).
+1. Final hostnames — assumed `email.techomato.com` (SPA) and `api.email.techomato.com` (API).
 2. Is anything already on ports 80/443 (nginx, certbot `--standalone`)? See DEPLOYMENT.md §0. **Open.**
 3. ~~Dovecot/MariaDB details~~ — received 2026-11-30.
 4. ~~Master user vs session password~~ — master user.

@@ -9,28 +9,28 @@ from app.core.config import get_settings
 TEMPLATES: dict[str, tuple[str, str]] = {
     # name: (subject, body paragraphs; {placeholders} filled from context)
     "account_ready": (
-        "Your TMail account is ready",
-        "Hi {name},\n\nYour TMail account {address} is ready, and you can start using TMail.\n\n"
+        "Your Techomato Email account is ready",
+        "Hi {name},\n\nYour Techomato Email account {address} is ready, and you can start using Techomato Email.\n\n"
         "Verify your account and create a strong password here:\n\n{link}\n\n"
         "The link expires in {hours} hours. If it expires, ask your Techomato admin to send a new one.",
     ),
     "password_reset": (
-        "Reset your TMail password",
+        "Reset your Techomato Email password",
         "Hi {name},\n\nSomeone asked to reset the password for {address}. If it was you, open:\n\n{link}\n\n"
         "The link expires in {minutes} minutes. If you didn't ask, ignore this email — your password stays the same.",
     ),
     "password_changed": (
-        "Your TMail password was changed",
+        "Your Techomato Email password was changed",
         "Hi {name},\n\nThe password for {address} was just changed. If this wasn't you, reset it now at {link} "
         "and contact support@techomato.com.",
     ),
     # The plain-text twin of _launch_html. Signed by a person, no offers, one recipient per message.
     "launch": (
-        "Techomato Mail is live",
-        "Hello,\n\nI'm happy to share that Techomato Mail (TMail) is now live. It is Techomato's own email "
+        "Techomato Email is live",
+        "Hello,\n\nI'm happy to share that Techomato Email is now live. It is Techomato's own email "
         "service, built by our team and running on our own servers, so every Techomato address now comes with "
         "a secure, modern inbox.\n\n"
-        "Open TMail: {app_link}\n\n"
+        "Open Techomato Email: {app_link}\n\n"
         "What you get:\n"
         "• A calm, fast inbox: a reading pane, labels and stars, in light or dark, on desktop and phone\n"
         "• Search that finds it: every folder at once, with from:, has:attachment and before:\n"
@@ -44,7 +44,7 @@ TEMPLATES: dict[str, tuple[str, str]] = {
 }
 
 # Display name on the system sender address, the same for every email so inboxes show one sender.
-SENDER_NAME = "Techomato Mail"
+SENDER_NAME = "Techomato Email"
 
 
 LINK = "color:#c93d24;text-decoration:none"
@@ -53,13 +53,13 @@ SUPPORT = "support@techomato.com"
 
 
 def _sig(details: str) -> str:
-    """TMail logo | tomato rule | details, as one table row so Gmail and Outlook keep it side by side."""
+    """Techomato Email logo | tomato rule | details, as one table row so Gmail and Outlook keep it side by side."""
     logo = escape(f"{get_settings().frontend_url}/email/tmail-logo.png")
     return (
         '<table role="presentation" cellpadding="0" cellspacing="0" style="margin-top:32px"><tr>'
         f'<td style="padding-right:18px;vertical-align:middle;text-align:center"><img src="{logo}" width="56" '
-        'height="56" alt="TMail" style="display:block;border:0;margin:0 auto">'
-        '<div style="margin-top:4px;font-size:15px;font-weight:700;color:#1c2229">TMail</div></td>'
+        'height="56" alt="Techomato Email" style="display:block;border:0;margin:0 auto">'
+        '<div style="margin-top:4px;font-size:15px;font-weight:700;color:#1c2229">Techomato Email</div></td>'
         '<td style="width:2px;background:#c93d24;font-size:0;line-height:0">&nbsp;</td>'
         f'<td style="padding-left:18px;vertical-align:middle;line-height:1.5">{details}</td></tr></table>'
     )
@@ -82,7 +82,7 @@ def _signature(safe: dict[str, str]) -> str:
 
 def _team_signature(app: str, host: str) -> str:
     """The signature on automatic emails, which no one person sends."""
-    return _sig(_sig_lines("The TMail Team", "Techomato", f'<a href="{app}" style="{LINK}">{host}</a>'))
+    return _sig(_sig_lines("The Techomato Email Team", "Techomato", f'<a href="{app}" style="{LINK}">{host}</a>'))
 
 
 def _button(url: str, label: str, beside: str = "") -> str:
@@ -114,7 +114,8 @@ def _layout(*, preheader: str, kicker: str, title: str, rows: str, signature: st
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;'
         'background:#ffffff;border-radius:16px;overflow:hidden">'
         # Ink fallback behind the banner, so blocked images still show a branded band with the alt text.
-        f'<tr><td><img src="{banner}" width="600" alt="TMail: Secure email by Techomato" style="display:block;'
+        f'<tr><td><img src="{banner}" width="600" alt="Techomato Email: Secure email by Techomato" '
+        f'style="display:block;'
         'width:100%;height:auto;border:0;background:#1c2229;color:#f4f5f6;font-size:20px;font-weight:600"></td></tr>'
         + _row(f'<p style="margin:0;font-size:12px;font-weight:700;letter-spacing:.12em;color:#c93d24">{kicker}</p>'
                '<h1 class="m-h1" style="margin:8px 0 0;font-size:30px;line-height:1.2;font-weight:700;color:#1c2229">'
@@ -125,7 +126,8 @@ def _layout(*, preheader: str, kicker: str, title: str, rows: str, signature: st
         '<p style="max-width:600px;margin:20px auto 0;text-align:center;font-size:13px;color:#4b5561">'
         f'Need help? Write to <a href="mailto:{SUPPORT}" style="{LINK}">{SUPPORT}</a></p>'
         '<p style="max-width:600px;margin:6px auto 0;text-align:center;font-size:12px;color:#69737e">'
-        f'TMail &middot; Secure email by Techomato &middot; <a href="{app}" style="color:#69737e">{host}</a></p>'
+        f'Techomato Email &middot; Secure email by Techomato &middot; '
+        f'<a href="{app}" style="color:#69737e">{host}</a></p>'
         '</div>'
     )
 
@@ -153,10 +155,10 @@ def _launch_rows(app: str, host: str) -> str:
               f'text-decoration:none">{host}</a></td>')
     return (
         _row('<p style="margin:16px 0 0">Hello,</p>'
-             '<p style="margin:12px 0 0">I\'m happy to share that <b style="color:#1c2229">Techomato Mail (TMail)</b>'
+             '<p style="margin:12px 0 0">I\'m happy to share that <b style="color:#1c2229">Techomato Email</b>'
              ' is now live. It\'s Techomato\'s own email service, built by our team and running on our own '
              'servers, so every Techomato address now comes with a secure, modern inbox.</p>'
-             + _button(app, "Open TMail &rarr;", beside)
+             + _button(app, "Open Techomato Email &rarr;", beside)
              + '<p style="margin:36px 0 10px;font-size:13px;font-weight:700;letter-spacing:.08em;color:#69737e">'
              'WHAT YOU GET</p>')
         + '<tr><td class="m-grid" style="padding:0 28px"><table class="m-gridt" role="presentation" width="100%" '
@@ -172,8 +174,9 @@ def _launch_rows(app: str, host: str) -> str:
 
 # Per template: (kicker, headline, inbox preview line).
 HEADINGS = {
-    "launch": ("NOW LIVE", "Techomato Mail is here", "Techomato's own email service is live."),
-    "account_ready": ("WELCOME TO TMAIL", "Your account is ready", "Verify your account and choose a password."),
+    "launch": ("NOW LIVE", "Techomato Email is here", "Techomato's own email service is live."),
+    "account_ready": ("WELCOME TO TECHOMATO EMAIL", "Your account is ready",
+                      "Verify your account and choose a password."),
     "password_reset": ("ACCOUNT SECURITY", "Reset your password", "Use the button inside to choose a new password."),
     "password_changed": ("ACCOUNT SECURITY", "Your password was changed", "If this wasn't you, reset it now."),
 }
@@ -191,7 +194,7 @@ def render(template: str, context: dict[str, Any]) -> tuple[str, str, str]:
         text = (body_t.format(**context) + f"\n\n--\n{context['name']}\nFounder and Tech Admin\nTechomato\n"
                 f"{context['email']} · techomato.com")
     else:
-        text = (body_t.format(**context) + f"\n\n--\nThe TMail Team, Techomato\n"
+        text = (body_t.format(**context) + f"\n\n--\nThe Techomato Email Team, Techomato\n"
                 f"Need help? Write to {SUPPORT}.")
     safe = {k: escape(str(v)) for k, v in context.items()}
     app = safe["app_link"]

@@ -42,7 +42,7 @@ INSERT INTO mailserver.virtual_users (domain_id, email, password)
 INSERT INTO mailserver.virtual_aliases (domain_id, source, destination)
   VALUES (1, 'hello@techomato.com', 'koushik.mallik@techomato.com');
 
--- Least-privilege account for the TMail API (mirrors docs/PHASE2_SERVER_CHANGES.md).
+-- Least-privilege account for the Techomato Email API (mirrors docs/PHASE2_SERVER_CHANGES.md).
 CREATE USER 'tmail_provisioner'@'%' IDENTIFIED BY 'tmail-dev-provisioner';
 GRANT SELECT ON mailserver.virtual_domains TO 'tmail_provisioner'@'%';
 GRANT SELECT ON mailserver.virtual_aliases TO 'tmail_provisioner'@'%';

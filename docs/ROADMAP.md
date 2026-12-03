@@ -1,4 +1,4 @@
-# TMail — Roadmap
+# Techomato Email — Roadmap
 
 Every phase is built and tested locally against Dovecot 2.3.21, MariaDB with the production grants,
 and Mailpit. **Nothing has run on the real server yet.** That waits on the server changes in

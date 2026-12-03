@@ -54,6 +54,13 @@ async def attachment(mail: Mail, folder: Folder, uid: Uid, index: Annotated[int,
         "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"})
 
 
+@router.get("/messages/{uid}/source")
+async def source(mail: Mail, folder: Folder, uid: Uid) -> Response:
+    # Shown as plain text, never rendered: the source is untrusted content.
+    return Response(await mail.source(folder, uid), media_type="text/plain; charset=utf-8",
+                    headers={"X-Content-Type-Options": "nosniff", "Content-Disposition": "inline"})
+
+
 @router.post("/messages/flags", status_code=status.HTTP_204_NO_CONTENT)
 async def set_flags(body: FlagsIn, mail: Mail) -> Response:
     await mail.set_flags(body.folder, body.uids, body.seen, body.flagged)
