@@ -24,7 +24,7 @@ reset) lands in Mailpit: http://localhost:8025 — nothing leaves your machine.
 |---|---|
 | Apply migrations | `docker compose run --rm api alembic upgrade head` |
 | New migration | `docker compose run --rm api alembic revision --autogenerate -m "message"` |
-| Tests (separate `tmail_test` DB, `mailserver_test` MariaDB, Redis DB 15, fake outbox/jobs) | `docker compose run --rm --no-deps api pytest -q` (not `exec`: the running api container's 512 MB limit is too small for both) |
+| Tests (separate `email_test` DB, `mailserver_test` MariaDB, Redis DB 15, fake outbox/jobs) | `docker compose run --rm --no-deps api pytest -q` (not `exec`: the running api container's 512 MB limit is too small for both) |
 | Lint | `docker compose run --rm --no-deps api ruff check .` |
 | Dependency audit | `docker compose run --rm --no-deps api pip-audit -r requirements.txt` |
 | Make someone admin | `docker compose run --rm api python -m app.cli set-role <username> admin` |

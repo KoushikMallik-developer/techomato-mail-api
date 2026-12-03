@@ -23,7 +23,7 @@ SAMPLES = [
      "Hi Koushik,\n\nThanks for joining today. Notes:\n\n1. Ship Techomato Email beta by Jan 15\n"
      "2. Load test IMAP pool\n"
      "3. Draft the onboarding email\n\nSlides: https://example.org/roadmap\n\nPriya", None, ["roadmap.pdf"]),
-    ("INBOX", "GitHub <noreply@github.example>", "[techomato/tmail] Pull request #42 merged", "",
+    ("INBOX", "GitHub <noreply@github.example>", "[techomato/email] Pull request #42 merged", "",
      "Your pull request was merged.", "<h2 style='font-family:sans-serif'>PR #42 merged</h2><p>The branch "
      "<code>phase-3-inbox</code> was merged into <b>main</b>.</p><img src='https://avatars.example/u/1.png' "
      "width='40'>", []),

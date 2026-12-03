@@ -16,7 +16,7 @@ browser ──https──▶ Vercel (static SPA)
                                       │  └─▶ worker (Celery, beat built in)
                                       ├─ IMAP 993  ──▶ host Dovecot        (master user, allow_nets 172.30.0.0/24)
                                       ├─ SMTP 587   ─▶ host Postfix ─▶ Rspamd ─▶ Brevo  (SASL: user*master)
-                                      └─ unix socket ▶ host MariaDB `mailserver` (tmail_provisioner@localhost)
+                                      └─ unix socket ▶ host MariaDB `mailserver` (email_provisioner@localhost)
 ```
 
 ## 0. Questions for you before deploying
@@ -63,7 +63,7 @@ Apply, in order, after your approval. Each has its own verification and rollback
 ## 2. Install
 
 ```bash
-sudo mkdir -p /opt/tmail && cd /opt/tmail
+sudo mkdir -p /opt/email && cd /opt/email
 sudo git clone <techomato-mail-api repo URL> && cd techomato-mail-api
 sudo cp .env.production.example .env.production
 sudo chmod 600 .env.production
@@ -98,7 +98,7 @@ Then, in the browser:
 1. In Admin → Users, create a test account and open the setup link it emails to the recovery address.
 2. Its mailbox should reach "ready" within about 30 s. Check with `doveadm user <name>@techomato.com`.
 3. Send a message to an external address and to an existing `@techomato.com` mailbox.
-4. On the server, `journalctl -u postfix | grep 'tmail-master'` shows the SASL login; the same queue
+4. On the server, `journalctl -u postfix | grep 'email-master'` shows the SASL login; the same queue
    id should end with `status=sent` via Brevo.
 5. The message arrives in Thunderbird or any IMAP client too. The Sent copy is in Sent.
 6. Reply from an external account. The new mail appears in Techomato Email without reloading (IMAP IDLE →
@@ -144,7 +144,7 @@ recovery email and choose their own password (see OPERATIONS.md, "Accounts").
 ## 6. Updating
 
 ```bash
-cd /opt/tmail/techomato-mail-api && sudo git pull
+cd /opt/email/techomato-mail-api && sudo git pull
 sudo scripts/backup.sh
 sudo docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
 ```

@@ -37,7 +37,7 @@ jobs:
         run: docker compose run --rm --no-deps -T api pip-audit -r requirements.txt --progress-spinner off
 
       - name: Production image builds
-        run: docker build --target prod -t tmail-api:ci .
+        run: docker build --target prod -t email-api:ci .
 
       - name: Production compose is valid
         run: |

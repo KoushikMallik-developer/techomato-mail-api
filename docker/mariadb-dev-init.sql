@@ -1,6 +1,6 @@
 -- DEVELOPMENT / TEST ONLY. A stand-in for the production `mailserver` database so provisioning can be
 -- exercised without touching the real server. Schema copied verbatim from production (2026-11-30).
--- The tmail_provisioner grants below are exactly the ones proposed for production.
+-- The email_provisioner grants below are exactly the ones proposed for production.
 
 CREATE DATABASE IF NOT EXISTS mailserver CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE DATABASE IF NOT EXISTS mailserver_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -43,17 +43,17 @@ INSERT INTO mailserver.virtual_aliases (domain_id, source, destination)
   VALUES (1, 'hello@techomato.com', 'koushik.mallik@techomato.com');
 
 -- Least-privilege account for the Techomato Email API (mirrors docs/PHASE2_SERVER_CHANGES.md).
-CREATE USER 'tmail_provisioner'@'%' IDENTIFIED BY 'tmail-dev-provisioner';
-GRANT SELECT ON mailserver.virtual_domains TO 'tmail_provisioner'@'%';
-GRANT SELECT ON mailserver.virtual_aliases TO 'tmail_provisioner'@'%';
-GRANT SELECT, INSERT, DELETE, UPDATE (password) ON mailserver.virtual_users TO 'tmail_provisioner'@'%';
-GRANT SELECT ON mailserver_test.virtual_domains TO 'tmail_provisioner'@'%';
-GRANT SELECT ON mailserver_test.virtual_aliases TO 'tmail_provisioner'@'%';
-GRANT SELECT, INSERT, DELETE, UPDATE (password) ON mailserver_test.virtual_users TO 'tmail_provisioner'@'%';
+CREATE USER 'email_provisioner'@'%' IDENTIFIED BY 'email-dev-provisioner';
+GRANT SELECT ON mailserver.virtual_domains TO 'email_provisioner'@'%';
+GRANT SELECT ON mailserver.virtual_aliases TO 'email_provisioner'@'%';
+GRANT SELECT, INSERT, DELETE, UPDATE (password) ON mailserver.virtual_users TO 'email_provisioner'@'%';
+GRANT SELECT ON mailserver_test.virtual_domains TO 'email_provisioner'@'%';
+GRANT SELECT ON mailserver_test.virtual_aliases TO 'email_provisioner'@'%';
+GRANT SELECT, INSERT, DELETE, UPDATE (password) ON mailserver_test.virtual_users TO 'email_provisioner'@'%';
 -- Test-suite resets (TRUNCATE needs DROP) go through a separate test-only account.
-CREATE USER 'tmail_test_admin'@'%' IDENTIFIED BY 'tmail-dev-test-admin';
-GRANT ALL ON mailserver_test.* TO 'tmail_test_admin'@'%';
+CREATE USER 'email_test_admin'@'%' IDENTIFIED BY 'email-dev-test-admin';
+GRANT ALL ON mailserver_test.* TO 'email_test_admin'@'%';
 -- Read-only account the dev/test Dovecot authenticates with (production Dovecot has its own `mailuser`).
-CREATE USER 'dovecot_dev'@'%' IDENTIFIED BY 'tmail-dev-dovecot';
+CREATE USER 'dovecot_dev'@'%' IDENTIFIED BY 'email-dev-dovecot';
 GRANT SELECT ON mailserver.virtual_users TO 'dovecot_dev'@'%';
 GRANT SELECT ON mailserver_test.virtual_users TO 'dovecot_dev'@'%';

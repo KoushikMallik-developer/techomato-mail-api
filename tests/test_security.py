@@ -59,7 +59,7 @@ def test_production_config_refuses_unsafe_settings() -> None:
             "cors_origins": ["https://email.techomato.com"],
             "cookie_secure": True, "smtp_starttls": True, "imap_ssl": True, "imap_verify_tls": True,
             "submission_starttls": True, "submission_verify_tls": True,
-            "mariadb_url": "mysql+aiomysql://u:p@localhost/mailserver", "dovecot_master_user": "tmail",
+            "mariadb_url": "mysql+aiomysql://u:p@localhost/mailserver", "dovecot_master_user": "email",
             "dovecot_master_password": "m" * 32}
     Settings(**base)  # valid
     for bad in ({"cookie_secure": False}, {"cors_origins": ["*"]},

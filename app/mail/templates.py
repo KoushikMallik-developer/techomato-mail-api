@@ -54,7 +54,7 @@ SUPPORT = "support@techomato.com"
 
 def _sig(details: str) -> str:
     """Techomato Email logo | tomato rule | details, as one table row so Gmail and Outlook keep it side by side."""
-    logo = escape(f"{get_settings().frontend_url}/email/tmail-logo.png")
+    logo = escape(f"{get_settings().frontend_url}/email/email-logo.png")
     return (
         '<table role="presentation" cellpadding="0" cellspacing="0" style="margin-top:32px"><tr>'
         f'<td style="padding-right:18px;vertical-align:middle;text-align:center"><img src="{logo}" width="56" '

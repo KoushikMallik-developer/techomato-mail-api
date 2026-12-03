@@ -6,7 +6,7 @@ from app.core.logging import configure_logging
 settings = get_settings()
 configure_logging(settings.log_level)
 
-celery_app = Celery("tmail", broker=settings.celery_broker_url or settings.redis_url,
+celery_app = Celery("email", broker=settings.celery_broker_url or settings.redis_url,
                     backend=settings.redis_url, include=["app.worker.tasks"])
 celery_app.conf.update(
     task_acks_late=True,  # a crashed worker hands the task back instead of losing it

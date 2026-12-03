@@ -12,7 +12,7 @@ Port 587 already authenticates with Dovecot SASL (`smtpd_sasl_type = dovecot`). 
 signed-in user through the master user, exactly as it does for IMAP:
 
 ```
-AUTH PLAIN  user@techomato.com*tmail-master  <master password>
+AUTH PLAIN  user@techomato.com*email-master  <master password>
 ```
 
 * Dovecot checks the master password against `/etc/dovecot/master-users-smtp`, and only accepts it from
@@ -43,12 +43,12 @@ signs and scans it the same way.
 ## Verify (once deployed)
 
 ```bash
-sudo doveadm auth test -x service=smtp -x rip=172.30.0.10 'you@techomato.com*tmail-master' '<master pw>'  # succeeds
-sudo doveadm auth test -x service=smtp -x rip=203.0.113.5 'you@techomato.com*tmail-master' '<master pw>'  # fails
+sudo doveadm auth test -x service=smtp -x rip=172.30.0.10 'you@techomato.com*email-master' '<master pw>'  # succeeds
+sudo doveadm auth test -x service=smtp -x rip=203.0.113.5 'you@techomato.com*email-master' '<master pw>'  # fails
 ```
 
 Then send one message from Techomato Email and check `journalctl -u postfix | grep sasl_username=`. The line
-should show `sasl_username=you@techomato.com*tmail-master`, followed by `status=sent` via Brevo.
+should show `sasl_username=you@techomato.com*email-master`, followed by `status=sent` via Brevo.
 
 ## Rollback
 

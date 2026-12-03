@@ -43,7 +43,7 @@ def test_launch_letter_has_signature_and_sender() -> None:
     assert "Founder and Tech Admin\nTechomato\n" in text and "https://email.techomato.com" in text
     assert "support@techomato.com" in text and 'href="mailto:support@techomato.com"' in html
     assert "Koushik &lt;M&gt;" in html and "<M>" not in html  # escaped
-    assert "/email/tmail-logo.png" in html and ">Open Techomato Email" in html
+    assert "/email/email-logo.png" in html and ">Open Techomato Email" in html
     assert 'href="https://email.techomato.com"' in html and "Live and private" in html
 
 

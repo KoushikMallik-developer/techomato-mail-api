@@ -11,12 +11,12 @@ from app.schemas.user import UserOut
 USERNAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9]|\.(?!\.)){1,28}[a-z0-9]$")
 BUILTIN_RESERVED = {
     "admin", "administrator", "root", "postmaster", "hostmaster", "webmaster", "abuse", "security",
-    "noreply", "no-reply", "mailer-daemon", "support", "help", "info", "billing", "tmail", "techomato",
+    "noreply", "no-reply", "mailer-daemon", "support", "help", "info", "billing", "email", "techomato",
     "system", "staff", "official", "contact", "dmarc", "vmail", "dovecot", "postfix", "spam", "ham",
 }
 COMMON_PASSWORDS = {
     "password", "password1", "password123", "123456789", "1234567890", "qwerty123", "qwertyuiop",
-    "iloveyou1", "letmein123", "welcome123", "admin12345", "techomato1", "tmail12345", "passw0rd123",
+    "iloveyou1", "letmein123", "welcome123", "admin12345", "techomato1", "email12345", "passw0rd123",
 }
 
 Password = Annotated[str, StringConstraints(min_length=10, max_length=128)]

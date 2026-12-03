@@ -1,5 +1,5 @@
 # Development stack. Production: docker-compose.prod.yml — see docs/DEPLOYMENT.md.
-name: tmail
+name: email
 
 x-app: &app
   build: { context: ., target: dev }
@@ -13,7 +13,7 @@ x-app: &app
     dovecot-test: { condition: service_healthy }
   extra_hosts: ["host.docker.internal:host-gateway"]  # path to host Postfix/Dovecot/MariaDB
   restart: unless-stopped
-  networks: [tmail]
+  networks: [email]
   logging: &logging { driver: json-file, options: { max-size: "10m", max-file: "3" } }
 
 services:
@@ -37,9 +37,9 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-tmail}
+      POSTGRES_USER: ${POSTGRES_USER:-email}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
-      POSTGRES_DB: ${POSTGRES_DB:-tmail}
+      POSTGRES_DB: ${POSTGRES_DB:-email}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/10-test-db.sql:ro
@@ -50,7 +50,7 @@ services:
       timeout: 3s
       retries: 10
     restart: unless-stopped
-    networks: [tmail]
+    networks: [email]
     logging: *logging
 
   redis:
@@ -63,7 +63,7 @@ services:
       timeout: 3s
       retries: 10
     restart: unless-stopped
-    networks: [tmail]
+    networks: [email]
     logging: *logging
 
   # DEV/TEST ONLY stand-in for the production `mailserver` DB (same schema, same grants).
@@ -71,7 +71,7 @@ services:
   mariadb-dev:
     image: mariadb:11.4
     environment:
-      MARIADB_ROOT_PASSWORD: ${MARIADB_DEV_ROOT_PASSWORD:-tmail-dev-root}
+      MARIADB_ROOT_PASSWORD: ${MARIADB_DEV_ROOT_PASSWORD:-email-dev-root}
     volumes:
       - mariadbdata:/var/lib/mysql
       - ./docker/mariadb-dev-init.sql:/docker-entrypoint-initdb.d/10-mailserver.sql:ro
@@ -81,7 +81,7 @@ services:
       timeout: 3s
       retries: 20
     restart: unless-stopped
-    networks: [tmail]
+    networks: [email]
     logging: *logging
 
   # DEV/TEST ONLY stand-ins for the host Dovecot (Ubuntu 24.04 / Dovecot 2.3.21, production auth config
@@ -90,8 +90,8 @@ services:
     build: docker/dovecot-dev
     environment: &dovecot-env
       MAIL_DB: mailserver
-      DB_PASSWORD: tmail-dev-dovecot
-      MASTER_USER: ${DOVECOT_MASTER_USER:-tmail-master}
+      DB_PASSWORD: email-dev-dovecot
+      MASTER_USER: ${DOVECOT_MASTER_USER:-email-master}
       MASTER_PASSWORD: ${DOVECOT_MASTER_PASSWORD:?set DOVECOT_MASTER_PASSWORD in .env}
       MASTER_NETS: 172.30.0.0/24
     volumes: [vmail:/var/vmail]
@@ -102,7 +102,7 @@ services:
       timeout: 3s
       retries: 20
     restart: unless-stopped
-    networks: [tmail]
+    networks: [email]
     logging: *logging
 
   dovecot-test:
@@ -120,7 +120,7 @@ services:
     environment:  # accept any SMTP login, so the API's AUTH step (production 587) runs in dev and tests
       MP_SMTP_AUTH_ACCEPT_ANY: "true"
       MP_SMTP_AUTH_ALLOW_INSECURE: "true"
-    networks: [tmail]
+    networks: [email]
 
 volumes:
   pgdata:
@@ -129,6 +129,6 @@ volumes:
   vmail:
 
 networks:
-  tmail:
+  email:
     # Fixed so Dovecot's master-user allow_nets can name it (same subnet proposed for production).
     ipam: { config: [{ subnet: 172.30.0.0/24 }] }

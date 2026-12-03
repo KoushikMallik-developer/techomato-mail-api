@@ -1,6 +1,6 @@
 # Running Techomato Email
 
-All commands run from `/opt/tmail/techomato-mail-api`. To keep them short:
+All commands run from `/opt/email/techomato-mail-api`. To keep them short:
 
 ```bash
 alias tm='sudo docker compose -f docker-compose.prod.yml --env-file .env.production'
@@ -19,18 +19,18 @@ alias tm='sudo docker compose -f docker-compose.prod.yml --env-file .env.product
 
 ```bash
 sudo crontab -e
-15 3 * * * cd /opt/tmail/techomato-mail-api && scripts/backup.sh >> /var/log/tmail-backup.log 2>&1
+15 3 * * * cd /opt/email/techomato-mail-api && scripts/backup.sh >> /var/log/email-backup.log 2>&1
 ```
 
-* Dumps go to `/var/backups/tmail` (mode 600) and are kept for 14 days (`KEEP_DAYS`). Each dump is checked with `pg_restore --list` and gets a `.sha256` file.
+* Dumps go to `/var/backups/email` (mode 600) and are kept for 14 days (`KEEP_DAYS`). Each dump is checked with `pg_restore --list` and gets a `.sha256` file.
 * **Copy them off the VM.** A backup on the same disk doesn't survive losing the VM. For example, use rclone to Oracle Object Storage after the dump:
-  `rclone copy /var/backups/tmail oci:tmail-backups --max-age 25h`.
+  `rclone copy /var/backups/email oci:email-backups --max-age 25h`.
 * Test a restore every quarter into a scratch database:
   `tm exec -T postgres sh -c 'createdb -U "$POSTGRES_USER" scratch && pg_restore -U "$POSTGRES_USER" -d scratch --no-owner' < <dump>`. Drop `scratch` afterwards.
 
 ## Restore and disaster recovery
 
-* **Bad data or a bad migration:** run `sudo scripts/restore.sh /var/backups/tmail/<file>.dump`. It asks for confirmation, stops the app, restores in one transaction and flushes Redis. Everyone has to sign in again.
+* **Bad data or a bad migration:** run `sudo scripts/restore.sh /var/backups/email/<file>.dump`. It asks for confirmation, stops the app, restores in one transaction and flushes Redis. Everyone has to sign in again.
 * **Lost VM:** first rebuild the mail server from its own backups. Then follow DEPLOYMENT.md, restore the latest Techomato Email dump, and start.
 * **After restoring an older dump:** accounts registered after the dump still have mailboxes in
   MariaDB, but Techomato Email no longer knows them. Their addresses stay unavailable for sign-up (Techomato Email checks
@@ -44,14 +44,14 @@ sudo crontab -e
 | The API is up | external monitor (e.g. UptimeRobot) on `https://api.email.techomato.com/api/v1/health/live` | not 200 for 2 minutes |
 | Dependencies | `tm exec api python -c "import urllib.request as u;print(u.urlopen('http://127.0.0.1:8000/api/v1/health/ready').read())"` | any `down` |
 | Containers | `tm ps` | anything not `running (healthy)` |
-| Backups | `tail /var/log/tmail-backup.log` | no `backup ok` today |
+| Backups | `tail /var/log/email-backup.log` | no `backup ok` today |
 | Sending | the admin console's **Abuse** tab: failed sends, top senders | a spike in failures, or one sender far above the rest |
 | Disk | `df -h /var/lib/docker /var/vmail` | above 80% |
 
 Logs: run `tm logs -f api worker` for the app (JSON lines) and `tm logs traefik` for access logs. Request headers are dropped, so cookies never reach the logs. Docker rotates each container's log at 20 MB × 5 files.
 
 Techomato Email mail goes through the normal 587 service; its SASL logins name the master user:
-`journalctl -u postfix --since today | grep tmail-master`.
+`journalctl -u postfix --since today | grep email-master`.
 
 ## Updating
 
@@ -83,10 +83,10 @@ Edit `.env.production`, then run `tm up -d` (containers are recreated with the n
 | Secret | Side effects |
 |---|---|
 | `SECRET_KEY` | Every session ends. Everyone signs in again. |
-| `POSTGRES_PASSWORD` | Change it inside Postgres first: `tm exec postgres psql -U tmail -c "ALTER USER tmail PASSWORD '...'"`. Then update the env and recreate. |
+| `POSTGRES_PASSWORD` | Change it inside Postgres first: `tm exec postgres psql -U email -c "ALTER USER email PASSWORD '...'"`. Then update the env and recreate. |
 | `REDIS_PASSWORD` | Queued sends survive in Postgres. The undo window may be lost for messages in flight. |
 | `DOVECOT_MASTER_PASSWORD` | Generate a new hash with `doveadm pw -s SHA512-CRYPT` and put it in `/etc/dovecot/master-users-imap`. Update the env and run `tm up -d`. Dovecot reads that file on each login, so there is no reload. Rotate it if anyone who saw it leaves. |
-| MariaDB `tmail_provisioner` password | `sudo mariadb -e "ALTER USER 'tmail_provisioner'@'localhost' IDENTIFIED BY '...'"`. Then update the password in `MARIADB_URL` and run `tm up -d`. Provisioning retries cover the few seconds in between. |
+| MariaDB `email_provisioner` password | `sudo mariadb -e "ALTER USER 'email_provisioner'@'localhost' IDENTIFIED BY '...'"`. Then update the password in `MARIADB_URL` and run `tm up -d`. Provisioning retries cover the few seconds in between. |
 
 ## Incidents
 

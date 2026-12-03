@@ -3,17 +3,17 @@
 # Backs up Techomato Email's own PostgreSQL database (accounts, sessions, audit log, contacts, send queue).
 # Mail itself (Maildir + MariaDB `mailserver`) is NOT Techomato Email's data: keep your existing server backups for it.
 #
-#   sudo scripts/backup.sh                # → /var/backups/tmail/tmail-YYYYmmdd-HHMMSS.dump
+#   sudo scripts/backup.sh                # → /var/backups/email/email-YYYYmmdd-HHMMSS.dump
 #   BACKUP_DIR=/mnt/b KEEP_DAYS=30 sudo scripts/backup.sh
 #
-# Cron (daily 03:15):  15 3 * * * cd /opt/tmail/techomato-mail-api && scripts/backup.sh >> /var/log/tmail-backup.log 2>&1
+# Cron (daily 03:15):  15 3 * * * cd /opt/email/techomato-mail-api && scripts/backup.sh >> /var/log/email-backup.log 2>&1
 set -euo pipefail
 
-BACKUP_DIR="${BACKUP_DIR:-/var/backups/tmail}"
+BACKUP_DIR="${BACKUP_DIR:-/var/backups/email}"
 KEEP_DAYS="${KEEP_DAYS:-14}"
 COMPOSE=(docker compose -f docker-compose.prod.yml --env-file .env.production)
 stamp="$(date -u +%Y%m%d-%H%M%S)"
-target="$BACKUP_DIR/tmail-$stamp.dump"
+target="$BACKUP_DIR/email-$stamp.dump"
 
 umask 077  # dumps contain password hashes and personal data
 mkdir -p "$BACKUP_DIR"
@@ -26,7 +26,7 @@ mv "$target.partial" "$target"
 "${COMPOSE[@]}" exec -T postgres pg_restore --list < "$target" > /dev/null
 sha256sum "$target" > "$target.sha256"
 
-find "$BACKUP_DIR" -name 'tmail-*.dump*' -mtime +"$KEEP_DAYS" -delete
+find "$BACKUP_DIR" -name 'email-*.dump*' -mtime +"$KEEP_DAYS" -delete
 echo "$(date -u +%FT%TZ) backup ok: $target ($(du -h "$target" | cut -f1))"
 # Copy $BACKUP_DIR off this server (e.g. rclone/restic to object storage): a backup on the same disk
 # does not survive the loss of the VM.

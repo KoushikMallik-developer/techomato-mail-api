@@ -32,10 +32,10 @@ docker --version; docker compose version
 
 ```sql
 -- Generate the password with: openssl rand -base64 36
-CREATE USER 'tmail_provisioner'@'localhost' IDENTIFIED BY '<random-48-chars>';
-GRANT SELECT ON mailserver.virtual_domains TO 'tmail_provisioner'@'localhost';
-GRANT SELECT ON mailserver.virtual_aliases TO 'tmail_provisioner'@'localhost';
-GRANT SELECT, INSERT, DELETE, UPDATE (password) ON mailserver.virtual_users TO 'tmail_provisioner'@'localhost';
+CREATE USER 'email_provisioner'@'localhost' IDENTIFIED BY '<random-48-chars>';
+GRANT SELECT ON mailserver.virtual_domains TO 'email_provisioner'@'localhost';
+GRANT SELECT ON mailserver.virtual_aliases TO 'email_provisioner'@'localhost';
+GRANT SELECT, INSERT, DELETE, UPDATE (password) ON mailserver.virtual_users TO 'email_provisioner'@'localhost';
 ```
 
 * **No schema or admin rights.** No DROP, ALTER or GRANT, and no access to other databases.
@@ -44,7 +44,7 @@ GRANT SELECT, INSERT, DELETE, UPDATE (password) ON mailserver.virtual_users TO '
 * **DELETE** is used in one case only: rolling back a row that Techomato Email itself just inserted, after
   provisioning failed. That is checked by the row id Techomato Email recorded, or by the row holding Techomato Email's
   own salted hash. Account deletion never deletes; it overwrites the hash with
-  `{CRYPT}!disabled-by-tmail`. If you prefer, drop DELETE: failed provisions would then be left as
+  `{CRYPT}!disabled-by-email`. If you prefer, drop DELETE: failed provisions would then be left as
   rows for you to remove by hand.
 * **`@'localhost'`** means the account only works over the unix socket. It is unusable over TCP,
   even if 3306 were ever exposed.
@@ -55,10 +55,10 @@ How the containers reach it (Phase 7 compose, shown here so you can review the w
 volumes:
   - /run/mysqld:/run/mysqld        # the directory, not the socket file: it survives MariaDB restarts
 environment:
-  MARIADB_URL: mysql+aiomysql://tmail_provisioner:<pw>@localhost/mailserver?unix_socket=/run/mysqld/mysqld.sock
+  MARIADB_URL: mysql+aiomysql://email_provisioner:<pw>@localhost/mailserver?unix_socket=/run/mysqld/mysqld.sock
 ```
 
-**Rollback:** `DROP USER 'tmail_provisioner'@'localhost';`
+**Rollback:** `DROP USER 'email_provisioner'@'localhost';`
 
 The exact same grants run in the dev/test MariaDB (`docker/mariadb-dev-init.sql`), so the test suite
 already proves Techomato Email works with nothing more than this.
@@ -77,7 +77,7 @@ already proves Techomato Email works with nothing more than this.
 * **Service:** IMAP (reading) and SMTP (sending through 587). The trick (below) makes it fail for
   POP3 and everything else.
 * **Login format:** it only applies when the login contains the separator, as in
-  `user@techomato.com*tmail-master`. Normal logins never consult it.
+  `user@techomato.com*email-master`. Normal logins never consult it.
 * **Target must exist:** `pass = yes` still requires the target mailbox to exist in the normal
   passdb, so a disabled Techomato Email account cannot be entered.
 * **Storage:** the password is a 48-char random secret, kept hashed in a root-only file on the
@@ -106,7 +106,7 @@ passdb {
 
 ```bash
 HASH=$(doveadm pw -s SHA512-CRYPT -p '<random-48-chars>')
-echo "tmail-master:${HASH}::::::allow_nets=172.30.0.0/24" | sudo tee /etc/dovecot/master-users-imap
+echo "email-master:${HASH}::::::allow_nets=172.30.0.0/24" | sudo tee /etc/dovecot/master-users-imap
 # Postfix 587 asks Dovecot with service=smtp: same entry, so Techomato Email can send as the signed-in user.
 sudo cp /etc/dovecot/master-users-imap /etc/dovecot/master-users-smtp
 sudo chown root:dovecot /etc/dovecot/master-users-{imap,smtp} && sudo chmod 640 /etc/dovecot/master-users-{imap,smtp}
@@ -120,13 +120,13 @@ Docker's default 172.17–172.29 ranges. Tell me if it clashes with anything on 
 
 ```bash
 # must succeed (from a container on 172.30.0.0/24, or simulate the remote IP):
-doveadm auth test -x service=imap -x rip=172.30.0.10 'koushik.mallik@techomato.com*tmail-master' '<pw>'
+doveadm auth test -x service=imap -x rip=172.30.0.10 'koushik.mallik@techomato.com*email-master' '<pw>'
 # must FAIL: wrong network
-doveadm auth test -x service=imap -x rip=203.0.113.5 'koushik.mallik@techomato.com*tmail-master' '<pw>'
+doveadm auth test -x service=imap -x rip=203.0.113.5 'koushik.mallik@techomato.com*email-master' '<pw>'
 # must succeed: Postfix 587 SASL, from the Techomato Email network
-doveadm auth test -x service=smtp -x rip=172.30.0.10 'koushik.mallik@techomato.com*tmail-master' '<pw>'
+doveadm auth test -x service=smtp -x rip=172.30.0.10 'koushik.mallik@techomato.com*email-master' '<pw>'
 # must FAIL: wrong service
-doveadm auth test -x service=pop3 -x rip=172.30.0.10 'koushik.mallik@techomato.com*tmail-master' '<pw>'
+doveadm auth test -x service=pop3 -x rip=172.30.0.10 'koushik.mallik@techomato.com*email-master' '<pw>'
 # normal logins unchanged:
 doveadm auth test -x service=imap 'koushik.mallik@techomato.com' '<your normal password>'
 ```
@@ -164,7 +164,7 @@ affected, because master passdbs are only consulted for logins that contain `*`.
 ## 5. Phase 4 note (SMTP)
 
 Sending needs no Postfix change: the API logs in to the existing 587 as
-`user@techomato.com*tmail-master`, which Dovecot accepts only through `master-users-smtp` (§2c) and only
+`user@techomato.com*email-master`, which Dovecot accepts only through `master-users-smtp` (§2c) and only
 from `172.30.0.0/24`. See `docs/PHASE4_SERVER_CHANGES.md`.
 
 ## 6. Order of operations once approved

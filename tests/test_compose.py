@@ -80,7 +80,7 @@ async def test_send_goes_through_smtp_and_files_sent_copy(client: AsyncClient, m
     head = submitted.split(b"\r\n\r\n", 1)[0].lower()
     assert b"bcc:" not in head and b"dave@" not in head  # recipients never see the Bcc list
     assert await run_worker(out["id"]) == "accepted"
-    assert logins == [f"{mailbox}*tmail-master"]  # 587 authenticates the sender via Dovecot's master user
+    assert logins == [f"{mailbox}*email-master"]  # 587 authenticates the sender via Dovecot's master user
 
     [delivered] = await mailpit_find(subject)
     assert delivered["From"]["Address"] == mailbox

@@ -77,7 +77,7 @@ def test_sha512_crypt_uses_strong_rounds() -> None:
 
 def test_disabled_hash_never_verifies() -> None:
     assert not verify_mailbox_hash("", DISABLED_HASH)
-    assert not verify_mailbox_hash("!disabled-by-tmail", DISABLED_HASH)
+    assert not verify_mailbox_hash("!disabled-by-email", DISABLED_HASH)
 
 
 # ---------- account setup → provisioning ----------

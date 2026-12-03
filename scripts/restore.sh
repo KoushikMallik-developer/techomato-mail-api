@@ -3,7 +3,7 @@
 # Restores Techomato Email's PostgreSQL database from a scripts/backup.sh dump. REPLACES the current Techomato Email data
 # (accounts, sessions, audit log, contacts). Mail in Dovecot/MariaDB is not touched.
 #
-#   sudo scripts/restore.sh /var/backups/tmail/tmail-20261130-031500.dump
+#   sudo scripts/restore.sh /var/backups/email/email-20261130-031500.dump
 set -euo pipefail
 
 dump="${1:?usage: scripts/restore.sh <file.dump>}"

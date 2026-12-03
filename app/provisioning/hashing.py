@@ -12,7 +12,7 @@ with warnings.catch_warnings():
 
 # Written over a mailbox's password to block logins while keeping the row and its Maildir.
 # "!" is not a valid crypt salt, so Dovecot can never verify anything against it.
-DISABLED_HASH = "{CRYPT}!disabled-by-tmail"
+DISABLED_HASH = "{CRYPT}!disabled-by-email"
 
 
 def mailbox_password_hash(plain: str, scheme: str, app_hash: str | None = None) -> str:

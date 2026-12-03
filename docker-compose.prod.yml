@@ -8,11 +8,11 @@
 # - MariaDB is reached over its unix socket (the /run/mysqld directory is mounted read-only). Its TCP port
 #   is never needed or exposed.
 # Nothing but Traefik publishes a port. Postgres and Redis are reachable only inside this network.
-name: tmail
+name: email
 
 x-app: &app
   build: { context: ., target: prod }
-  image: tmail-api:${TMAIL_VERSION:-latest}
+  image: email-api:${EMAIL_VERSION:-latest}
   env_file: .env.production
   environment:
     FORWARDED_ALLOW_IPS: 172.30.0.2  # trust X-Forwarded-For only from Traefik
@@ -23,7 +23,7 @@ x-app: &app
   security_opt: ["no-new-privileges:true"]
   cap_drop: [ALL]
   restart: unless-stopped
-  networks: [tmail]
+  networks: [email]
   logging: &logging { driver: json-file, options: { max-size: "20m", max-file: "5" } }
 
 services:
@@ -60,7 +60,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
     networks:
-      tmail: { ipv4_address: 172.30.0.2 }
+      email: { ipv4_address: 172.30.0.2 }
     logging: *logging
     deploy: { resources: { limits: { cpus: "0.5", memory: 192M } } }  # measured ~90 MB on the VM
 
@@ -100,9 +100,9 @@ services:
       postgres -c shared_buffers=32MB -c effective_cache_size=128MB -c work_mem=2MB
       -c maintenance_work_mem=16MB -c max_connections=25 -c autovacuum_max_workers=1
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-tmail}
+      POSTGRES_USER: ${POSTGRES_USER:-email}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB:-tmail}
+      POSTGRES_DB: ${POSTGRES_DB:-email}
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
@@ -111,7 +111,7 @@ services:
       retries: 10
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
-    networks: [tmail]
+    networks: [email]
     logging: *logging
     deploy: { resources: { limits: { cpus: "1.0", memory: 192M } } }
 
@@ -129,7 +129,7 @@ services:
       retries: 10
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
-    networks: [tmail]
+    networks: [email]
     logging: *logging
     deploy: { resources: { limits: { cpus: "0.5", memory: 64M } } }
 
@@ -139,7 +139,7 @@ volumes:
   letsencrypt:
 
 networks:
-  tmail:
+  email:
     # Fixed: Dovecot's master-user allow_nets (IMAP and 587 SASL) names this subnet, and the
     # gateway is how containers reach the host's mail services. Automatic addresses come from .128-.255
     # only, so Traefik's fixed 172.30.0.2 is never taken by a container that started first.

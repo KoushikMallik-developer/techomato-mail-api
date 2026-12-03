@@ -13,14 +13,14 @@ import pytest_asyncio
 os.environ.update({
     "ENVIRONMENT": "test",
     "DATABASE_URL": os.environ.get("TEST_DATABASE_URL",
-                                   "postgresql+asyncpg://tmail:tmail-dev-password@postgres:5432/tmail_test"),
+                                   "postgresql+asyncpg://email:email-dev-password@postgres:5432/email_test"),
     "REDIS_URL": os.environ.get("TEST_REDIS_URL", "redis://redis:6379/15"),
     "COOKIE_SECURE": "false",
     "SECRET_KEY": "test-secret-key-0123456789abcdefghijklmnopqrstuvwxyz",
     "FRONTEND_URL": "http://app.test",
     "CORS_ORIGINS": '["http://app.test"]',
     "MARIADB_URL": os.environ.get(
-        "TEST_MARIADB_URL", "mysql+aiomysql://tmail_provisioner:tmail-dev-provisioner@mariadb-dev:3306/mailserver_test"),
+        "TEST_MARIADB_URL", "mysql+aiomysql://email_provisioner:email-dev-provisioner@mariadb-dev:3306/mailserver_test"),
     "MAILBOX_PASSWORD_SCHEME": "SHA512-CRYPT",
     # dovecot-test: Dovecot 2.3.21 reading mailserver_test, with the proposed master-user config
     "IMAP_HOST": os.environ.get("TEST_IMAP_HOST", "dovecot-test"),
@@ -31,7 +31,7 @@ os.environ.update({
     "SUBMISSION_STARTTLS": "false",
 })
 MARIADB_ADMIN_URL = os.environ.get(
-    "TEST_MARIADB_ADMIN_URL", "mysql+aiomysql://tmail_test_admin:tmail-dev-test-admin@mariadb-dev:3306/mailserver_test")
+    "TEST_MARIADB_ADMIN_URL", "mysql+aiomysql://email_test_admin:email-dev-test-admin@mariadb-dev:3306/mailserver_test")
 EXISTING_MAILBOX = "koushik.mallik@techomato.com"
 EXISTING_HASH = "{SHA512-CRYPT}$6$existing$notarealhash"
 

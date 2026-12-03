@@ -32,8 +32,8 @@ can only be checked on the real server is listed in [Not verified](#not-verified
 * Deleted accounts keep their address reserved, so nobody inherits someone else's mail.
 
 ### Mail access (the Dovecot master user)
-* The master user (`tmail-master`) is the API's only way into IMAP. The proposed restrictions are in the Phase 2 doc: a separate `passdb` with `pass=yes` and `master=yes`, `allow_nets=172.30.0.0/24`, IMAP only, TLS required.
-* The API logs in only as `<the signed-in user's own address>*tmail-master`. The address comes from the server-side session, never from the request. *Tested: a user cannot open another user's mail.*
+* The master user (`email-master`) is the API's only way into IMAP. The proposed restrictions are in the Phase 2 doc: a separate `passdb` with `pass=yes` and `master=yes`, `allow_nets=172.30.0.0/24`, IMAP only, TLS required.
+* The API logs in only as `<the signed-in user's own address>*email-master`. The address comes from the server-side session, never from the request. *Tested: a user cannot open another user's mail.*
 * The master password lives only in `.env.production` (mode 600) and in the API and worker containers. It is never sent to the browser.
 
 ### Sending
@@ -54,7 +54,7 @@ can only be checked on the real server is listed in [Not verified](#not-verified
 * The CSP in `vercel.json` limits scripts to self, and `connect-src` to the API.
 
 ### MariaDB provisioning
-* A separate account `tmail_provisioner@localhost`, over the unix socket only. Grants: SELECT on
+* A separate account `email_provisioner@localhost`, over the unix socket only. Grants: SELECT on
   domains and aliases; SELECT, INSERT, DELETE and UPDATE (password column only) on `virtual_users`. No
   schema rights. The code deletes or changes only rows it owns (ownership check); the grants alone
   don't enforce that. See the Phase 2 doc. *Tested against MariaDB with the same grants.*

@@ -1,4 +1,4 @@
-"""mailbox_preexisting: accounts linked to a mailbox created outside TMail
+"""mailbox_preexisting: accounts linked to a mailbox created outside Techomato Email
 
 Revision ID: a1c4e7d2b9f0
 Revises: f8dd3076be7c

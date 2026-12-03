@@ -13,7 +13,7 @@ infrastructure that already runs on `mail.techomato.com`. It does not replace th
 ┌──────────────────────── Oracle Cloud VM  (mail.techomato.com, 137.23.56.81) ────────────────────────┐
 │  Traefik (container) api.email.techomato.com :443 ──▶ api:8000                                       │
 │                                                                                                      │
-│  ┌─────────── docker network "tmail" (internal) ───────────┐        Existing host services           │
+│  ┌─────────── docker network "email" (internal) ───────────┐        Existing host services           │
 │  │  api (FastAPI/uvicorn)  ─┐                              │        (unchanged, not containerised)   │
 │  │  worker (Celery + beat) ─┼─▶ postgres (app data)        │                                         │
 │  │                          └─▶ redis (cache/queue/pubsub) │  ──▶  Dovecot IMAP  :993  (TLS)         │
@@ -86,7 +86,7 @@ The API never touches `/var/vmail` and never runs shell commands on the host.
   Postfix then relays through Brevo, so the path is *React → FastAPI → Postfix → Brevo → recipient*.
   Postfix's `smtpd_sender_login_maps` (to be confirmed) plus an API-side check stop sender spoofing.
   A 250 from Postfix means **queued**, not delivered; status is reported that way.
-* **MariaDB (Phase 2, built)** — account `tmail_provisioner`: SELECT on `virtual_domains` and
+* **MariaDB (Phase 2, built)** — account `email_provisioner`: SELECT on `virtual_domains` and
   `virtual_aliases`; SELECT/INSERT/DELETE and UPDATE of the `password` column only on `virtual_users`.
   Production connects over the host's unix socket (no TCP listener change). No schema change.
 * **Maildir (Phase 2, built)** — Dovecot creates the Maildir itself on the first login. Default folders
@@ -140,7 +140,7 @@ account deleted → disabled (row kept, password set to an unusable hash)
 7. Beat re-queues mailboxes stuck in `pending` every 10 minutes.
 
 Password change and reset enqueue `sync_mailbox_password`. Account deletion enqueues
-`disable_mailbox`, which overwrites the hash with `{CRYPT}!disabled-by-tmail` and never deletes the
+`disable_mailbox`, which overwrites the hash with `{CRYPT}!disabled-by-email` and never deletes the
 row or the mail. Availability checks include existing `virtual_users` and alias sources.
 
 ## 6. Authentication model
