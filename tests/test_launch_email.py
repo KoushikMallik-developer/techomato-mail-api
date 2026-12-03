@@ -55,6 +55,13 @@ def test_sender_name_keeps_system_address_and_sets_reply_to() -> None:
     msg = smtp.send_message.call_args[0][0]
     assert msg["From"] == "Techomato Email <no-reply@techomato.com>"
     assert msg["Reply-To"] == "k@techomato.com"
+    assert msg["Date"]
+
+
+def test_mail_to_oneself_has_no_reply_to() -> None:
+    with patch("app.mail.system_mail.smtplib.SMTP") as cls:
+        send_system_mail("K@techomato.com", "s", "t", "<p>t</p>", reply_to="k@techomato.com")
+    assert cls.return_value.__enter__.return_value.send_message.call_args[0][0]["Reply-To"] is None
 
 
 async def test_preview_is_the_real_letter(client: AsyncClient, outbox: FakeOutbox) -> None:

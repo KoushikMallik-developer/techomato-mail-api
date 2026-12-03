@@ -2,8 +2,9 @@
 
 import smtplib
 import ssl
+from datetime import UTC, datetime
 from email.message import EmailMessage
-from email.utils import formataddr, make_msgid, parseaddr
+from email.utils import format_datetime, formataddr, make_msgid, parseaddr
 
 from app.core.config import get_settings
 
@@ -15,10 +16,12 @@ def send_system_mail(to: str, subject: str, text: str, html: str, *, from_name: 
     msg = EmailMessage()
     # A display name keeps the system address (Postfix only lets the system login send as itself).
     msg["From"] = formataddr((from_name, parseaddr(s.system_mail_from)[1])) if from_name else s.system_mail_from
-    if reply_to:
+    # Spam filters penalise a Reply-To equal to the recipient (an admin mailing themself), and a missing Date.
+    if reply_to and reply_to.lower() != to.lower():
         msg["Reply-To"] = reply_to
     msg["To"] = to
     msg["Subject"] = subject
+    msg["Date"] = format_datetime(datetime.now(UTC))
     msg["Message-ID"] = make_msgid(domain=s.mail_domain)
     msg.set_content(text)
     msg.add_alternative(html, subtype="html")
