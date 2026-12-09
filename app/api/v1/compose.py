@@ -10,6 +10,7 @@ from app.api.deps import DB, JobsDep, PrincipalDep, RedisDep, SettingsDep
 from app.api.v1.mail import Mail
 from app.core.errors import AppError, NotFound
 from app.models import Contact
+from app.provisioning.directory import MailboxDirectory, get_mailbox_directory
 from app.schemas.compose import ComposeIn, ContactIn, ContactOut, DraftOut, OutgoingOut, UploadOut
 from app.schemas.mail import FolderName, MessageSummary
 from app.services.compose import ComposeService, suggest_contacts
@@ -20,8 +21,9 @@ UPLOAD_SLOTS = asyncio.Semaphore(2)
 
 
 def get_compose(p: PrincipalDep, mail: Mail, db: DB, redis: RedisDep, settings: SettingsDep,
-                jobs: JobsDep) -> ComposeService:
-    return ComposeService(db, redis, settings, jobs, mail, p.user)
+                jobs: JobsDep,
+                directory: Annotated[MailboxDirectory | None, Depends(get_mailbox_directory)]) -> ComposeService:
+    return ComposeService(db, redis, settings, jobs, mail, p.user, directory)
 
 
 Compose = Annotated[ComposeService, Depends(get_compose)]

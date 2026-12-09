@@ -64,7 +64,8 @@ class Settings(BaseSettings):
     submission_starttls: bool = True
     submission_verify_tls: bool = True
     undo_send_seconds: int = Field(5, ge=0, le=30)
-    daily_send_limit: int = Field(50, ge=1)  # recipients per user per day (admins can override per user)
+    # Recipients at OTHER domains per user per day (admins can override per user); mail to our own domain is unlimited.
+    daily_send_limit: int = Field(10, ge=1)
     max_recipients: int = Field(50, ge=1, le=500)
     max_message_size_mb: int = Field(25, ge=1, le=50)
 

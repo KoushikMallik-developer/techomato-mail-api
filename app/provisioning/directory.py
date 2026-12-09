@@ -10,7 +10,7 @@ code that touches MariaDB, and every write is scoped to a row id the app created
 
 from dataclasses import dataclass
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -47,6 +47,15 @@ class MailboxDirectory:
                 "SELECT 1 FROM virtual_users WHERE email = :e "
                 "UNION ALL SELECT 1 FROM virtual_aliases WHERE source = :e LIMIT 1"), {"e": email})).first()
         return hit is not None
+
+    async def aliases(self, emails: list[str]) -> set[str]:
+        """Which of these addresses are alias sources. An alias may forward anywhere, so it is not a mailbox."""
+        if not emails:
+            return set()
+        async with self.engine.connect() as conn:
+            rows = await conn.execute(text("SELECT source FROM virtual_aliases WHERE source IN :e")
+                                      .bindparams(bindparam("e", expanding=True)), {"e": emails})
+        return {r.source.lower() for r in rows}
 
     async def domain_id(self, name: str) -> int | None:
         async with self.engine.connect() as conn:

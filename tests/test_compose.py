@@ -8,15 +8,17 @@ from datetime import timedelta
 
 import httpx
 import pytest
+import redis.asyncio as redis_async
 from httpx import AsyncClient
 from sqlalchemy import update
 
+from app.core.config import get_settings
 from app.db.base import utcnow
 from app.db.session import SessionLocal
 from app.models import OutgoingMessage, User
 from app.services import mail as imap_ops
 from app.services.compose import ComposeService
-from app.worker.tasks import LOST_SEND_AFTER, _file_sent_copy, _lost_send_ids, _submit, _with_db
+from app.worker.tasks import LOST_SEND_AFTER, _file_sent_copy, _lost_send_ids, _submit, _unsure_sends, _with_db
 from tests.conftest import FakeJobs
 from tests.test_mail import append, make, page
 
@@ -141,6 +143,75 @@ async def test_daily_limit(client: AsyncClient, mailbox: str) -> None:
     r = await send(client, to=[{"email": "b@example.org"}, {"email": "c@example.org"}])
     assert r.status_code == 429 and r.json()["error"]["code"] == "daily_limit"
     assert (await client.get("/api/v1/mail/limits")).json()["sent_today"] == 1  # the refused send isn't counted
+
+
+async def test_a_failed_send_gives_back_its_quota(client: AsyncClient, mailbox: str,
+                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_a: object) -> None:
+        raise smtplib.SMTPRecipientsRefused({"a@example.org": (550, b"no")})
+
+    monkeypatch.setattr("app.worker.tasks._smtp_submit", refuse)
+    out = (await send(client, to=[{"email": "a@example.org"}, {"email": "b@example.org"}])).json()
+    assert (await client.get("/api/v1/mail/limits")).json()["sent_today"] == 2
+    assert await run_worker(out["id"]) == "failed"
+    assert (await client.get("/api/v1/mail/limits")).json()["sent_today"] == 0
+
+
+async def test_a_send_the_worker_died_in_is_failed_not_repeated(client: AsyncClient, mailbox: str) -> None:
+    out = (await send(client, to=[{"email": "a@example.org"}])).json()
+    old = utcnow() - LOST_SEND_AFTER - timedelta(minutes=1)
+    async with SessionLocal() as db:
+        row = await db.get(OutgoingMessage, uuid.UUID(out["id"]))
+        row.send_after, row.meta = old, {**row.meta, "submitting": True}
+        await db.commit()
+    assert [str(r.id) for r in await _with_db(_unsure_sends)] == [out["id"]]
+    assert out["id"] not in await _with_db(_lost_send_ids)
+    assert (await client.get(f"/api/v1/mail/outbox/{out['id']}")).json()["status"] == "failed"
+
+
+async def test_undo_is_refused_while_the_worker_is_sending(client: AsyncClient, mailbox: str) -> None:
+    out = (await send(client, to=[{"email": "a@example.org"}])).json()
+    async with SessionLocal() as db:
+        row = await db.get(OutgoingMessage, uuid.UUID(out["id"]))
+        row.meta = {**row.meta, "submitting": True}
+        await db.commit()
+    r = await client.post(f"/api/v1/mail/outbox/{out['id']}/cancel")
+    assert r.status_code == 409 and r.json()["error"]["code"] == "already_sent"
+
+
+async def test_a_second_worker_does_not_send_the_same_message(client: AsyncClient, mailbox: str) -> None:
+    out = (await send(client, to=[{"email": "a@example.org"}])).json()
+    r = redis_async.Redis.from_url(get_settings().redis_url)
+    await r.set(f"sendlock:{out['id']}", 1, ex=60)  # another worker is in the middle of it
+    assert await run_worker(out["id"]) == "busy"
+    await r.delete(f"sendlock:{out['id']}")
+    await r.aclose()
+    assert await run_worker(out["id"]) == "accepted"
+
+
+async def test_mail_to_our_own_domain_is_unlimited(client: AsyncClient, mailbox: str) -> None:
+    await set_user(mailbox, daily_send_limit=1)
+    inside = [{"email": f"colleague{i}@techomato.com"} for i in range(5)]
+    assert (await send(client, to=inside)).status_code == 202
+    assert (await client.get("/api/v1/mail/limits")).json()["sent_today"] == 0
+    # A mixed message counts only the outside address, and an uppercase domain is still ours.
+    out = await send(client, to=[{"email": "Boss@TECHOMATO.COM"}, {"email": "a@example.org"}])
+    assert out.status_code == 202
+    assert (await client.get("/api/v1/mail/limits")).json()["sent_today"] == 1
+    r = await send(client, to=[{"email": "b@example.org"}])
+    assert r.status_code == 429 and r.json()["error"]["code"] == "daily_limit"
+    assert (await send(client, to=inside)).status_code == 202  # still fine once the outside limit is used up
+    # Undoing the mixed message gives back only what it counted.
+    assert (await client.post(f"/api/v1/mail/outbox/{out.json()['id']}/cancel")).status_code == 200
+    assert (await client.get("/api/v1/mail/limits")).json()["sent_today"] == 0
+
+
+async def test_an_alias_counts_because_it_may_forward_outside(client: AsyncClient, mailbox: str) -> None:
+    await set_user(mailbox, daily_send_limit=1)  # hello@techomato.com is an alias in the test mail server
+    assert (await send(client, to=[{"email": "hello@techomato.com"}])).status_code == 202
+    assert (await client.get("/api/v1/mail/limits")).json()["sent_today"] == 1
+    r = await send(client, to=[{"email": "Hello@Techomato.com"}])
+    assert r.status_code == 429 and r.json()["error"]["code"] == "daily_limit"
 
 
 async def test_recipient_rules(client: AsyncClient, mailbox: str) -> None:

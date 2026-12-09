@@ -51,6 +51,25 @@ async def test_account_locks_after_repeated_failures(client: AsyncClient, outbox
     assert r.json()["error"]["code"] == "account_locked"
 
 
+async def test_one_address_cannot_lock_the_owner_out_but_many_can_stop_guessing(
+        client: AsyncClient, outbox: FakeOutbox, monkeypatch: pytest.MonkeyPatch) -> None:
+    await create_user(client, outbox)
+    monkeypatch.setattr(get_settings(), "login_max_failures_account", 1)  # per address 1, account-wide 20
+
+    async def attempt(ip: str, password: str):  # noqa: ANN202
+        async with AsyncClient(transport=ASGITransport(app=app, client=(ip, 1)), base_url="http://test",
+                               headers={"X-Requested-With": "Techomato Email"}) as c:
+            return await c.post(f"{API}/login", json={"identifier": "john.doe", "password": password})
+
+    assert (await attempt("10.1.0.1", "Wrong-pass-123")).status_code == 401
+    assert (await attempt("10.1.0.1", PASSWORD)).status_code == 429  # that address is locked
+    assert (await attempt("10.1.0.2", PASSWORD)).status_code == 200  # the owner, elsewhere, is not
+    for i in range(3, 22):
+        await attempt(f"10.1.0.{i}", "Wrong-pass-123")
+    r = await attempt("10.1.0.99", PASSWORD)  # 20 addresses guessed: the account is shut for everyone
+    assert r.status_code == 429 and r.json()["error"]["code"] == "account_locked"
+
+
 async def test_ip_login_rate_limit(client: AsyncClient, outbox: FakeOutbox, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(get_settings(), "login_rate_limit_ip", 3)
     for _ in range(3):

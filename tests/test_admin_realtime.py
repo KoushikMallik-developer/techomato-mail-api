@@ -4,6 +4,7 @@ import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -15,7 +16,7 @@ from app.api.v1 import realtime
 from app.db.session import SessionLocal
 from app.imap import idle
 from app.main import app
-from app.models import MailboxStatus, User
+from app.models import MailboxStatus, OutgoingMessage, User
 from app.realtime import publish
 from tests.conftest import FakeJobs, FakeOutbox, create_user, login
 from tests.test_mail import append, make
@@ -235,6 +236,20 @@ async def test_admin_user_detail_and_session_revocation(client: AsyncClient, oth
     assert (await client.post(f"/api/v1/admin/users/{target}/revoke-sessions")).status_code == 204
     assert (await other_client.get("/api/v1/users/me")).status_code == 401
     assert (await client.get(f"/api/v1/admin/users/{uuid.uuid4()}")).status_code == 404
+
+
+async def test_admin_sent_count_matches_the_daily_limit(client: AsyncClient, outbox: FakeOutbox) -> None:
+    await make_user(client, outbox, "boss", role="admin")
+    target = await make_user(client, outbox, "worker1")
+    now = datetime.now(UTC)
+    async with SessionLocal() as db:
+        for recipients, meta in ((["a@techomato.com", "b@example.org"], {}),  # sent before "counted" was recorded
+                                 (["hello@techomato.com"], {"counted": 1})):  # an alias that was counted
+            db.add(OutgoingMessage(user_id=target, status="accepted", sender="worker1@techomato.com",
+                                   recipients=recipients, message_id=uuid.uuid4().hex, meta=meta, send_after=now))
+        await db.commit()
+    await sign_in(client, "boss")
+    assert (await client.get(f"/api/v1/admin/users/{target}")).json()["sent_today"] == 2
 
 
 async def test_retry_provisioning(client: AsyncClient, outbox: FakeOutbox, jobs: FakeJobs) -> None:

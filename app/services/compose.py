@@ -21,6 +21,7 @@ from app.core.config import Settings
 from app.core.errors import AppError, Conflict, Forbidden, NotFound, RateLimited
 from app.imap.message import sanitize_html
 from app.models import Contact, OutgoingMessage, SendStatus, Upload, User
+from app.provisioning.directory import MailboxDirectory
 from app.schemas.compose import ComposeIn, DraftOut, Recipient
 from app.services import mail as imap_ops
 from app.services.jobs import JobQueue
@@ -33,6 +34,20 @@ BLOCKED_EXTENSIONS = {"ade", "adp", "apk", "appx", "bat", "cab", "chm", "cmd", "
 # Uploads sit in Postgres for a day, on the same disk as /var/vmail: cap them per user so one account can't fill it.
 UPLOAD_BYTES_PER_DAY = 250 * 1024 * 1024
 _CTYPE = re.compile(r"^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}$")
+
+
+def external_recipients(recipients: list[str], domain: str) -> list[str]:
+    """Recipients outside our own domain: only these leave through Brevo, so only these count against the limit."""
+    return [r for r in recipients if r.rsplit("@", 1)[-1].lower() != domain.lower()]
+
+
+def counted_recipients(recipients: list[str], meta: dict[str, Any], domain: str) -> int:
+    """What a message used of the daily limit. Messages sent before it was recorded count their outside recipients."""
+    return meta.get("counted", len(external_recipients(recipients, domain)))
+
+
+def quota_key(user_id: uuid.UUID, day: datetime) -> str:
+    return f"sendquota:{user_id}:{day.astimezone(UTC):%Y%m%d}"
 
 
 def html_to_text(html: str) -> str:
@@ -59,8 +74,9 @@ def _addresses(people: list[Recipient]) -> list[Address]:
 
 class ComposeService:
     def __init__(self, db: AsyncSession, redis: Redis, settings: Settings, jobs: JobQueue, mail: MailService,
-                 user: User) -> None:
+                 user: User, directory: MailboxDirectory | None = None) -> None:
         self.db, self.redis, self.settings, self.jobs, self.mail, self.user = db, redis, settings, jobs, mail, user
+        self.directory = directory
 
     # ---------- attachments ----------
 
@@ -162,10 +178,17 @@ class ComposeService:
     # ---------- sending ----------
 
     def _quota_key(self) -> str:
-        return f"sendquota:{self.user.id}:{datetime.now(UTC):%Y%m%d}"
+        return quota_key(self.user.id, datetime.now(UTC))
 
     async def sent_today(self) -> int:
         return int(await self.redis.get(self._quota_key()) or 0)
+
+    async def _outside(self, recipients: list[str]) -> int:
+        """How many recipients leave through Brevo: other domains, and our own aliases (they may forward anywhere)."""
+        outside = external_recipients(recipients, self.settings.mail_domain)
+        ours = [r for r in recipients if r not in outside]
+        forwarding = await self.directory.aliases(ours) if self.directory and ours else set()
+        return len(outside) + len(forwarding)
 
     async def send(self, data: ComposeIn) -> OutgoingMessage:
         if self.user.sending_disabled:
@@ -177,20 +200,23 @@ class ComposeService:
             raise AppError(f"A message can have at most {self.settings.max_recipients} recipients.",
                            code="too_many_recipients")
         attachments = await self._attachments(data)
-        limit = self.user.daily_send_limit or self.settings.daily_send_limit
-        key = self._quota_key()
-        used = await self.redis.incrby(key, len(recipients))
-        await self.redis.expire(key, 2 * 86400)
-        if used > limit:
-            await self.redis.decrby(key, len(recipients))
-            raise RateLimited(f"You've reached today's sending limit of {limit} recipients. Try again tomorrow.",
-                              code="daily_limit")
+        outside = await self._outside(recipients)
+        if outside:  # mail to our own mailboxes never counts, so it is unlimited
+            limit = self.user.daily_send_limit or self.settings.daily_send_limit
+            key = self._quota_key()
+            used = await self.redis.incrby(key, outside)
+            await self.redis.expire(key, 2 * 86400)
+            if used > limit:
+                await self.redis.decrby(key, outside)
+                raise RateLimited(f"You've reached today's limit of {limit} recipients at other domains. "
+                                  f"Mail to colleagues' mailboxes is unlimited. Try again tomorrow.",
+                                  code="daily_limit")
         msg = self.build(data, attachments, include_bcc=False)  # Bcc never goes into the delivered headers
         row = OutgoingMessage(
             user_id=self.user.id, status=SendStatus.QUEUED, raw=msg.as_bytes(), sender=self.user.email,
             recipients=recipients, subject=data.subject[:255], message_id=msg["Message-ID"],
             send_after=datetime.now(UTC) + timedelta(seconds=self.settings.undo_send_seconds),
-            meta={"bcc": [r.email for r in data.bcc],
+            meta={"counted": outside, "bcc": [r.email for r in data.bcc],
                   "reply_ref": data.reply_ref.model_dump() if data.reply_ref else None,
                   "draft_ref": data.draft_ref.model_dump() if data.draft_ref else None,
                   "uploads": [str(u) for u in data.uploads]})
@@ -210,9 +236,12 @@ class ComposeService:
         row = await self.get(message_id, lock=True)  # waits if the worker is submitting it right now
         if row.status != SendStatus.QUEUED:
             raise Conflict("It's too late to undo: the message was already sent.", code="already_sent")
+        if row.meta.get("submitting"):  # the worker is handing it to the mail server right now
+            raise Conflict("It's too late to undo: the message is being sent.", code="already_sent")
         row.status, row.raw = SendStatus.CANCELLED, None
         await self.db.commit()
-        await self.redis.decrby(self._quota_key(), len(row.recipients))
+        if counted := counted_recipients(row.recipients, row.meta, self.settings.mail_domain):
+            await self.redis.decrby(self._quota_key(), counted)
         return row
 
     async def recent(self, limit: int) -> list[OutgoingMessage]:

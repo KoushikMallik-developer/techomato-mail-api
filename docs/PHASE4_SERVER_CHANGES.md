@@ -27,7 +27,7 @@ AUTH PLAIN  user@techomato.com*email-master  <master password>
 Your 587 has no `smtpd_sender_login_maps`, so Postfix lets any authenticated client send as any
 address. That is true today for Thunderbird users too, and this phase doesn't change it. On the Techomato Email
 side the API always sets `From` and the envelope sender to the signed-in user's own address. The request
-body cannot set them; there is a test for this. Per-user limits (50 recipients/day by default, 50 per
+body cannot set them; there is a test for this. Per-user limits (10 recipients/day at other domains by default, none for @techomato.com; 50 per
 message, 25 MB) and a `sending_disabled` switch are enforced in the API.
 
 If you later want Postfix itself to enforce the sender for every client, that's a `main.cf` change

@@ -168,9 +168,14 @@ class AuthService:
     async def login(self, identifier: str, password: str, client: Client) -> IssuedSession:
         await rate_limit.hit(self.redis, f"login:ip:{client.ip}", self.settings.login_rate_limit_ip, LOGIN_WINDOW)
         user = await self.users.get_by_login(identifier)
-        # Keyed by account, so "john" and "john@domain" share one failure counter.
-        fail_key = f"login:fail:{user.id if user else identifier}"
-        if await rate_limit.count(self.redis, fail_key) >= self.settings.login_max_failures_account:
+        # Keyed by account and address, so "john" and "john@domain" share one counter, and a stranger's wrong
+        # guesses from elsewhere can't lock the real owner out.
+        account = f"login:fail:{user.id if user else identifier}"
+        fail_key = f"{account}:{client.ip}"
+        limit = self.settings.login_max_failures_account
+        # The account-wide ceiling is far higher, so guesses spread over many addresses still stop.
+        if (await rate_limit.count(self.redis, fail_key) >= limit
+                or await rate_limit.count(self.redis, account) >= limit * 20):
             raise AppError("Too many failed attempts. Try again in 15 minutes or reset your password.",
                            code="account_locked", status_code=429)
         claimed = user is None and (user := await self._claim_mailbox(identifier, password)) is not None
@@ -178,6 +183,7 @@ class AuthService:
         ok = verify_password(password, user.password_hash if user else None)
         if not ok or not user or user.status == UserStatus.DELETED:
             await rate_limit.hit(self.redis, fail_key, 10**6, LOGIN_WINDOW)
+            await rate_limit.hit(self.redis, account, 10**6, LOGIN_WINDOW)
             self.audit.record("login.failed", actor=user.id if user else None, ip=client.ip,
                               user_agent=client.user_agent, identifier=identifier[:255])
             await self.db.commit()
@@ -300,7 +306,8 @@ class AuthService:
         await self.sessions.revoke_all(user.id, "password_reset")
         self.audit.record("password.reset", actor=user.id, ip=client.ip, user_agent=client.user_agent)
         await self.db.commit()
-        await rate_limit.reset(self.redis, f"login:fail:{user.id}")
+        for key in (f"login:fail:{user.id}", f"login:fail:{user.id}:{client.ip}"):
+            await rate_limit.reset(self.redis, key)
         self._after_password_change(user)
         self._send_password_changed(user)
 

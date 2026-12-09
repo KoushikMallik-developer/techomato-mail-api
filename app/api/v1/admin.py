@@ -22,6 +22,7 @@ from app.repositories.sessions import SessionRepository
 from app.repositories.users import UserRepository
 from app.schemas.auth import CreateUserIn
 from app.schemas.user import UserListOut, UserOut
+from app.services.compose import counted_recipients
 from app.services.notifications import EmailOutbox, get_outbox
 
 AdminDep = Annotated[Principal, Depends(require_role(Role.ADMIN, Role.SUPER_ADMIN))]
@@ -98,13 +99,15 @@ async def _user(db: DB, user_id: uuid.UUID) -> User:
 async def get_user(user_id: uuid.UUID, db: DB) -> AdminUserOut:
     user = await _user(db, user_id)
     sessions = await SessionRepository(db).list_active(user.id)
-    sent = await db.scalar(select(_recipient_total()).where(
-        OutgoingMessage.user_id == user.id, OutgoingMessage.created_at >= utcnow() - timedelta(days=1),
-        OutgoingMessage.status.in_([SendStatus.QUEUED, SendStatus.ACCEPTED])))
+    # Only recipients at other domains count against the daily limit (see ComposeService.send).
+    sent = sum(counted_recipients(r, m, get_settings().mail_domain) for r, m in await db.execute(
+        select(OutgoingMessage.recipients, OutgoingMessage.meta).where(
+            OutgoingMessage.user_id == user.id, OutgoingMessage.created_at >= utcnow() - timedelta(days=1),
+            OutgoingMessage.status.in_([SendStatus.QUEUED, SendStatus.ACCEPTED]))))
     return AdminUserOut.model_validate({**UserOut.model_validate(user).model_dump(),
                                         "mailbox_error": user.mailbox_error, "last_login_at": user.last_login_at,
                                         "sessions": [SessionOut.model_validate(s) for s in sessions],
-                                        "sent_today": sent or 0})
+                                        "sent_today": sent})
 
 
 class AdminUserUpdateIn(BaseModel):

@@ -10,6 +10,7 @@ from datetime import timedelta
 from typing import Any
 
 import redis
+from redis.asyncio import Redis as AsyncRedis
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -24,6 +25,7 @@ from app.provisioning.imap import ImapMailboxPreparer, master_login
 from app.provisioning.service import ProvisioningService
 from app.realtime import publish
 from app.services import mail as imap_ops
+from app.services.compose import counted_recipients, quota_key
 from app.worker.celery_app import celery_app
 
 log = logging.getLogger(__name__)
@@ -189,7 +191,39 @@ async def _with_db[T](fn: Callable[[Any], Awaitable[T]]) -> T:
         await engine.dispose()
 
 
+async def _refund(row: OutgoingMessage) -> None:
+    """A send that failed used none of the daily limit: give back what it counted (as Undo does)."""
+    settings = get_settings()
+    if counted := counted_recipients(row.recipients, row.meta, settings.mail_domain):
+        r = AsyncRedis.from_url(settings.redis_url)
+        try:
+            await r.decrby(quota_key(row.user_id, row.created_at), counted)
+        finally:
+            await r.aclose()
+
+
+async def _unflag(db: Any, row: OutgoingMessage) -> None:
+    """Nothing reached Postfix, so the message is no longer "maybe sent"."""
+    row.meta = {k: v for k, v in row.meta.items() if k != "submitting"}
+    await db.commit()
+
+
 async def _submit(db: Any, message_id: uuid.UUID, final_attempt: bool) -> str:
+    # The row lock ends at the "submitting" commit, so a Redis lock keeps a redelivered task from sending it twice.
+    r = AsyncRedis.from_url(get_settings().redis_url)
+    try:
+        # shortcut: a task dropped as "busy" while the first worker crashed waits for the 2 h sweeper; rare, so kept.
+        if not await r.set(f"sendlock:{message_id}", 1, nx=True, ex=300):
+            return "busy"
+        try:
+            return await _send(db, message_id, final_attempt)
+        finally:
+            await r.delete(f"sendlock:{message_id}")
+    finally:
+        await r.aclose()
+
+
+async def _send(db: Any, message_id: uuid.UUID, final_attempt: bool) -> str:
     row = await db.get(OutgoingMessage, message_id, with_for_update=True)  # serialises with "Undo"
     if row is None or row.status != SendStatus.QUEUED:
         return row.status if row else "missing"
@@ -199,8 +233,12 @@ async def _submit(db: Any, message_id: uuid.UUID, final_attempt: bool) -> str:
     if user is None or user.status != UserStatus.ACTIVE or user.sending_disabled:
         row.status, row.error = SendStatus.FAILED, "Sending is disabled for this account."
         await db.commit()
+        await _refund(row)
         publish(row.user_id, {"type": "send_status", "id": str(row.id), "status": row.status, "error": row.error})
         return row.status
+    # Saved before the SMTP call: if the worker dies after Postfix accepts, the sweeper must not send it again.
+    row.meta = {**row.meta, "submitting": True}
+    await db.commit()
     try:
         refused = _smtp_submit(row.sender, row.recipients, row.raw)
         if refused:
@@ -209,16 +247,20 @@ async def _submit(db: Any, message_id: uuid.UUID, final_attempt: bool) -> str:
         status, error = SendStatus.FAILED, "All recipients were rejected."
     except smtplib.SMTPResponseException as exc:
         if exc.smtp_code < 500 and not final_attempt:
+            await _unflag(db, row)
             raise TransientSendError(f"{exc.smtp_code} {exc.smtp_error!r}") from exc
         status, error = SendStatus.FAILED, f"The mail server refused the message ({exc.smtp_code})."
     except (smtplib.SMTPException, OSError) as exc:
         if not final_attempt:
+            await _unflag(db, row)
             raise TransientSendError(str(exc)) from exc
         status, error = SendStatus.FAILED, "Couldn't reach the mail server."
     row.status, row.error = status, error
     if status == SendStatus.ACCEPTED:
         row.sent_at = utcnow()
     await db.commit()
+    if status == SendStatus.FAILED:
+        await _refund(row)
     publish(row.user_id, {"type": "send_status", "id": str(row.id), "status": row.status, "error": row.error})
     log.info("message submitted", extra={"outgoing_id": str(row.id), "status": row.status})
     return row.status
@@ -241,6 +283,18 @@ def submit_message(self: Any, message_id: str) -> str:
 LOST_SEND_AFTER = timedelta(hours=2)
 
 
+async def _unsure_sends(db: Any) -> list[OutgoingMessage]:
+    """Sends the worker died in the middle of: Postfix may already have them, so they are never retried."""
+    rows = (await db.execute(select(OutgoingMessage).where(
+        OutgoingMessage.status == SendStatus.QUEUED, OutgoingMessage.send_after < utcnow() - LOST_SEND_AFTER)
+        .with_for_update(skip_locked=True))).scalars().all()
+    rows = [r for r in rows if r.meta.get("submitting")]
+    for r in rows:
+        r.status, r.error = SendStatus.FAILED, "We couldn't confirm this was sent. Check with the recipient first."
+    await db.commit()
+    return rows
+
+
 async def _lost_send_ids(db: Any) -> list[str]:
     # Moving send_after to now restarts the 2 h clock, so the next sweep leaves this new retry chain alone.
     rows = await db.execute(update(OutgoingMessage).where(
@@ -254,6 +308,9 @@ async def _lost_send_ids(db: Any) -> list[str]:
 @celery_app.task
 def requeue_lost_sends() -> int:
     """Queued sends whose task vanished (broker flush, Redis loss). Safe: _submit locks and re-checks the status."""
+    for row in asyncio.run(_with_db(_unsure_sends)):
+        asyncio.run(_refund(row))
+        publish(row.user_id, {"type": "send_status", "id": str(row.id), "status": row.status, "error": row.error})
     ids = asyncio.run(_with_db(_lost_send_ids))
     for message_id in ids:
         submit_message.delay(message_id)
