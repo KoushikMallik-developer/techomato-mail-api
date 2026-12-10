@@ -21,5 +21,6 @@ celery_app.conf.update(
         "purge-expired-tokens": {"task": "app.worker.tasks.purge_expired", "schedule": 3600.0},
         "requeue-stuck-provisioning": {"task": "app.worker.tasks.requeue_stuck_provisioning", "schedule": 600.0},
         "requeue-lost-sends": {"task": "app.worker.tasks.requeue_lost_sends", "schedule": 600.0},
+        "apply-inbox-rules": {"task": "app.worker.tasks.apply_rules_for_everyone", "schedule": 60.0},
     },
 )

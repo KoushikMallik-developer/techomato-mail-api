@@ -56,8 +56,8 @@ def get_auth_service(db: DB, redis: RedisDep, settings: SettingsDep, jobs: JobsD
     return AuthService(db, redis, settings, outbox, jobs, directory)
 
 
-def get_user_service(db: DB, jobs: JobsDep) -> UserService:
-    return UserService(db, jobs)
+def get_user_service(db: DB, jobs: JobsDep, redis: RedisDep) -> UserService:
+    return UserService(db, jobs, redis)
 
 
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]

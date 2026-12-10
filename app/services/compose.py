@@ -202,7 +202,8 @@ class ComposeService:
         attachments = await self._attachments(data)
         outside = await self._outside(recipients)
         if outside:  # mail to our own mailboxes never counts, so it is unlimited
-            limit = self.user.daily_send_limit or self.settings.daily_send_limit
+            custom = self.user.daily_send_limit  # 0 is a real limit: it blocks outside mail
+            limit = self.settings.daily_send_limit if custom is None else custom
             key = self._quota_key()
             used = await self.redis.incrby(key, outside)
             await self.redis.expire(key, 2 * 86400)
@@ -241,7 +242,7 @@ class ComposeService:
         row.status, row.raw = SendStatus.CANCELLED, None
         await self.db.commit()
         if counted := counted_recipients(row.recipients, row.meta, self.settings.mail_domain):
-            await self.redis.decrby(self._quota_key(), counted)
+            await self.redis.decrby(quota_key(row.user_id, row.created_at), counted)  # the day it was counted on
         return row
 
     async def recent(self, limit: int) -> list[OutgoingMessage]:

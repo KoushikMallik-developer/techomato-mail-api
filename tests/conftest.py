@@ -95,6 +95,9 @@ class FakeJobs:
     def submit_message(self, message_id: Any, delay: int) -> None:
         self.calls.append(("submit", str(message_id)))
 
+    def run_rules(self, user_id: Any) -> None:
+        self.calls.append(("run_rules", str(user_id)))
+
 
 @pytest.fixture(scope="session", autouse=True)
 def migrated_db() -> None:

@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import uuid
 from typing import Annotated
 
@@ -13,11 +14,20 @@ from app.models import Contact
 from app.provisioning.directory import MailboxDirectory, get_mailbox_directory
 from app.schemas.compose import ComposeIn, ContactIn, ContactOut, DraftOut, OutgoingOut, UploadOut
 from app.schemas.mail import FolderName, MessageSummary
+from app.services import rules
 from app.services.compose import ComposeService, suggest_contacts
+from app.services.mail import folder_delimiter, list_folders
 
 router = APIRouter(tags=["compose"])
 # Per API process. Without it, a dozen parallel 25 MB uploads exceed the container's memory and it gets killed.
 UPLOAD_SLOTS = asyncio.Semaphore(2)
+# A send holds the message several times over (file, MIME, bytes, database copy): two at a time keep 512 MB safe.
+MESSAGE_SLOTS = asyncio.Semaphore(2)
+
+
+def _gate(body: ComposeIn) -> contextlib.AbstractAsyncContextManager:
+    """Only messages with files are big; text-only drafts and sends must not queue behind them."""
+    return MESSAGE_SLOTS if body.uploads or body.forward_attachments else contextlib.nullcontext()
 
 
 def get_compose(p: PrincipalDep, mail: Mail, db: DB, redis: RedisDep, settings: SettingsDep,
@@ -50,7 +60,8 @@ async def upload(request: Request, compose: Compose, settings: SettingsDep,
 
 @router.post("/mail/drafts", response_model=DraftOut)
 async def save_draft(body: ComposeIn, compose: Compose) -> DraftOut:
-    return await compose.save_draft(body)
+    async with _gate(body):
+        return await compose.save_draft(body)
 
 
 @router.delete("/mail/drafts/{uid}", status_code=status.HTTP_204_NO_CONTENT)
@@ -62,7 +73,8 @@ async def discard_draft(uid: Annotated[int, Path(ge=1)], folder: Annotated[Folde
 
 @router.post("/mail/send", response_model=OutgoingOut, status_code=status.HTTP_202_ACCEPTED)
 async def send(body: ComposeIn, compose: Compose) -> OutgoingOut:
-    return OutgoingOut.model_validate(await compose.send(body))
+    async with _gate(body):
+        return OutgoingOut.model_validate(await compose.send(body))
 
 
 @router.get("/mail/outbox", response_model=list[OutgoingOut])
@@ -91,7 +103,7 @@ class Limits(BaseModel):
 @router.get("/mail/limits", response_model=Limits)
 async def limits(compose: Compose, p: PrincipalDep, settings: SettingsDep) -> Limits:
     return Limits(sent_today=await compose.sent_today(),
-                  daily_limit=p.user.daily_send_limit or settings.daily_send_limit,
+                  daily_limit=settings.daily_send_limit if p.user.daily_send_limit is None else p.user.daily_send_limit,
                   undo_seconds=settings.undo_send_seconds, max_message_size_mb=settings.max_message_size_mb,
                   max_recipients=settings.max_recipients)
 
@@ -129,15 +141,24 @@ async def create_folder(body: FolderIn, mail: Mail) -> dict:
     return {"name": body.name.strip()}
 
 
+async def _delimiter(mail: Mail) -> str | None:
+    return folder_delimiter(await mail.run(list_folders, False))
+
+
 @router.patch("/mail/folders", status_code=status.HTTP_204_NO_CONTENT)
-async def rename_folder(body: RenameIn, mail: Mail) -> Response:
+async def rename_folder(body: RenameIn, mail: Mail, p: PrincipalDep, db: DB) -> Response:
+    delimiter = await _delimiter(mail)
     await mail.rename_folder(body.name, body.new_name.strip())
+    await rules.retarget(db, p.user.id, body.name, body.new_name.strip(), delimiter)  # rules follow the folder
+    await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.delete("/mail/folders", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_folder(name: Annotated[FolderName, Query()], mail: Mail) -> Response:
+async def delete_folder(name: Annotated[FolderName, Query()], mail: Mail, p: PrincipalDep, db: DB) -> Response:
     await mail.delete_folder(name)
+    await rules.retarget(db, p.user.id, name, None, None)  # rules sending mail there are switched off
+    await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

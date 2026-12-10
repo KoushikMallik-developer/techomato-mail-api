@@ -136,12 +136,15 @@ def list_messages(conn: imaplib.IMAP4, folder: str, before: int | None, limit: i
             "next_cursor": uids[-1] if more else None}
 
 
-def _fetch_raw(conn: imaplib.IMAP4, uid: int, peek: bool) -> tuple[bytes, set[str]]:
-    typ, data = conn.uid("FETCH", str(uid), f"(UID FLAGS {'BODY.PEEK[]' if peek else 'BODY[]'})")
+def _fetch_raw(conn: imaplib.IMAP4, uid: int, peek: bool, limit: int | None = None) -> tuple[bytes, set[str]]:
+    """The whole message, or only its first `limit` bytes."""
+    part = f"<0.{limit}>" if limit else ""
+    typ, data = conn.uid("FETCH", str(uid), f"(UID FLAGS BODY{'.PEEK' if peek else ''}[]{part})")
     _ok(typ, data, "FETCH")
+    key = "BODY[]<0>" if limit else "BODY[]"
     for m in parse_fetch(data):
-        if m.get("UID") is not None and int(m["UID"]) == uid and "BODY[]" in m:
-            return m["BODY[]"] or b"", _flags(m.get("FLAGS"))
+        if m.get("UID") is not None and int(m["UID"]) == uid and key in m:
+            return m[key] or b"", _flags(m.get("FLAGS"))
     raise NotFound("That message doesn't exist anymore.", code="message_not_found")
 
 
@@ -257,13 +260,27 @@ def _custom(conn: imaplib.IMAP4, name: str) -> dict[str, Any]:
     return folder
 
 
-def _check_new_name(conn: imaplib.IMAP4, name: str) -> None:
+def folder_delimiter(folders: list[dict[str, Any]]) -> str | None:
+    return next((f["delimiter"] for f in folders if f["delimiter"]), None)
+
+
+def _check_new_name(conn: imaplib.IMAP4, name: str, moving: str | None = None) -> None:
+    """A folder may sit inside another of the user's own folders ("Clients/Acme"), never inside a system one."""
     folders = list_folders(conn, with_counts=False)
-    delimiter = next((f["delimiter"] for f in folders if f["delimiter"]), None)
-    if delimiter and delimiter in name:
-        raise AppError(f"Label names can't contain \"{delimiter}\".", code="invalid_folder_name")
-    if name.upper() == "INBOX" or any(f["name"].lower() == name.lower() for f in folders):
-        raise Conflict("A label with that name already exists.", code="folder_exists")
+    delimiter = folder_delimiter(folders)
+    by_name = {f["name"].lower(): f for f in folders}
+    if name.upper() == "INBOX" or name.lower() in by_name:
+        raise Conflict("A folder with that name already exists.", code="folder_exists")
+    if not delimiter:
+        return
+    parts = name.split(delimiter)
+    if any(not p.strip() for p in parts):
+        raise AppError("Folder names can't be empty.", code="invalid_folder_name")
+    parent = by_name.get(delimiter.join(parts[:-1]).lower()) if len(parts) > 1 else None
+    if len(parts) > 1 and (parent is None or parent["role"]):
+        raise AppError("Folders can only be created inside your own folders.", code="folder_not_found")
+    if moving and name.lower().startswith(moving.lower() + delimiter):
+        raise AppError("A folder can't be moved into itself.", code="invalid_folder_name")
 
 
 def create_folder(conn: imaplib.IMAP4, name: str) -> None:
@@ -274,8 +291,9 @@ def create_folder(conn: imaplib.IMAP4, name: str) -> None:
 
 
 def rename_folder(conn: imaplib.IMAP4, name: str, new_name: str) -> None:
+    """Subfolders follow (IMAP RENAME moves the whole branch)."""
     _custom(conn, name)
-    _check_new_name(conn, new_name)
+    _check_new_name(conn, new_name, moving=name)
     typ, data = conn.rename(mailbox_arg(name), mailbox_arg(new_name))
     _ok(typ, data, "RENAME")
     conn.unsubscribe(mailbox_arg(name))
@@ -283,8 +301,13 @@ def rename_folder(conn: imaplib.IMAP4, name: str, new_name: str) -> None:
 
 
 def delete_folder(conn: imaplib.IMAP4, name: str) -> None:
-    """Like removing a Gmail label: the messages are kept (moved to Archive), only the folder goes."""
+    """Like removing a Gmail label: the messages are kept (moved to Archive), only the folder goes.
+    A folder that still has subfolders is refused, so a whole branch is never removed by one click."""
     _custom(conn, name)
+    folders = list_folders(conn, with_counts=False)
+    delimiter = folder_delimiter(folders)
+    if delimiter and any(f["name"].startswith(name + delimiter) for f in folders):
+        raise Conflict("This folder has subfolders. Delete or move them first.", code="folder_has_children")
     keep = role_folder(conn, "archive") or "INBOX"
     if _select(conn, name, readonly=False):
         typ, data = conn.uid("MOVE", "1:*", mailbox_arg(keep))

@@ -5,7 +5,7 @@ from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api.v1 import admin, auth, compose, health, mail, realtime, users
+from app.api.v1 import admin, auth, compose, health, mail, realtime, rules, users
 from app.core.config import get_settings
 from app.core.errors import install_error_handlers
 from app.core.logging import configure_logging
@@ -61,7 +61,7 @@ def create_app() -> FastAPI:
                        allow_headers=["Content-Type", "X-Requested-With", "X-CSRF-Token"], max_age=600)
 
     v1 = APIRouter(prefix=settings.api_prefix)
-    for module in (health, auth, users, mail, compose, realtime, admin):
+    for module in (health, auth, users, mail, compose, rules, realtime, admin):
         v1.include_router(module.router)
     app.include_router(v1)
     return app

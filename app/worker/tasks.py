@@ -1,6 +1,7 @@
 """Background tasks. Every task is safe to retry."""
 
 import asyncio
+import imaplib
 import logging
 import smtplib
 import ssl
@@ -19,12 +20,25 @@ from app.core.config import get_settings
 from app.db.base import utcnow
 from app.mail.system_mail import send_system_mail
 from app.mail.templates import SENDER_NAME, TEMPLATES, render
-from app.models import ActionToken, MailboxStatus, OutgoingMessage, SendStatus, Upload, User, UserSession, UserStatus
+from app.models import (
+    ActionToken,
+    AuditLog,
+    MailboxStatus,
+    MailRule,
+    OutgoingMessage,
+    RuleCursor,
+    SendStatus,
+    Upload,
+    User,
+    UserSession,
+    UserStatus,
+)
 from app.provisioning.directory import MailboxDirectory, create_mailbox_engine
 from app.provisioning.imap import ImapMailboxPreparer, master_login
 from app.provisioning.service import ProvisioningService
 from app.realtime import publish
 from app.services import mail as imap_ops
+from app.services import rules as rules_service
 from app.services.compose import counted_recipients, quota_key
 from app.worker.celery_app import celery_app
 
@@ -58,6 +72,9 @@ async def _purge() -> None:
         await conn.execute(delete(UserSession).where(
             or_(UserSession.expires_at < cutoff, UserSession.revoked_at < cutoff)))
         await conn.execute(delete(Upload).where(Upload.created_at < utcnow() - timedelta(days=1)))
+        # Failed sign-ins are the only audit rows an outsider can add without limit; the admin trail is kept.
+        await conn.execute(delete(AuditLog).where(AuditLog.action == "login.failed",
+                                                  AuditLog.created_at < utcnow() - timedelta(days=90)))
         await conn.execute(delete(OutgoingMessage).where(OutgoingMessage.created_at < utcnow() - timedelta(days=30)))
     await engine.dispose()
 
@@ -355,3 +372,87 @@ def file_sent_copy(self: Any, message_id: str) -> str:
         return asyncio.run(_with_db(lambda db: _file_sent_copy(db, uuid.UUID(message_id))))
     except Exception as exc:  # noqa: BLE001
         raise self.retry(countdown=_backoff(self.request.retries)) from exc
+
+
+# ---------- inbox rules ----------
+
+async def _rules_state(db: Any, user_id: uuid.UUID) -> tuple[str, list[MailRule], RuleCursor | None] | None:
+    user = await db.get(User, user_id)
+    if user is None or user.status != UserStatus.ACTIVE or user.mailbox_status != MailboxStatus.READY:
+        return None
+    rules = (await db.execute(select(MailRule).where(MailRule.user_id == user_id)
+                              .order_by(MailRule.position, MailRule.created_at))).scalars().all()
+    if not rules:
+        return None  # nothing to do, and no mailbox login to pay for
+    # Switched-off rules still move the cursor on, so turning one on later doesn't sweep up old mail.
+    return user.email, [r for r in rules if r.enabled], await db.get(RuleCursor, user_id)
+
+
+async def _save_cursor(db: Any, user_id: uuid.UUID, validity: int, last_uid: int) -> None:
+    cursor = await db.get(RuleCursor, user_id)
+    if cursor is None:
+        db.add(RuleCursor(user_id=user_id, uidvalidity=validity, last_uid=last_uid))
+    else:
+        cursor.uidvalidity, cursor.last_uid = validity, last_uid
+    await db.commit()
+
+
+async def _apply_rules(db: Any, user_id: uuid.UUID, everything: bool) -> int:
+    state = await _rules_state(db, user_id)
+    if state is None:
+        return 0
+    email, rules, cursor = state
+    conn = master_login(get_settings(), email)
+    try:
+        validity, next_uid = rules_service.inbox_state(conn)
+        if not everything and (cursor is None or cursor.uidvalidity != validity):
+            await _save_cursor(db, user_id, validity, next_uid - 1)  # start from now: old mail is left alone
+            return 0
+        start = 1 if everything else cursor.last_uid + 1  # type: ignore[union-attr]
+        moved = 0
+        if rules:
+            # The place is saved after every chunk, so a dropped connection never repeats finished work.
+            for last, n in rules_service.run_rules(conn, rules, start, everything):
+                moved += n
+                if not everything:
+                    await _save_cursor(db, user_id, validity, last)
+        elif not everything:
+            await _save_cursor(db, user_id, validity, next_uid - 1)
+    finally:
+        conn.logout()
+    if moved:
+        publish(user_id, {"type": "mailbox_changed", "folder": "INBOX"})
+    return moved
+
+
+@celery_app.task(bind=True, autoretry_for=(imaplib.IMAP4.abort,), retry_backoff=30, max_retries=3)
+def apply_rules(self: Any, user_id: str, everything: bool = False) -> int:
+    """Runs a user's rules on the Inbox mail that arrived since the last run (or on all of it, for "Run now").
+    One run per user at a time; a run that finds the lock taken is simply skipped, the next tick catches up."""
+    # An hour is long enough for a huge "Run now"; a dead worker frees it then. Only its owner can release it.
+    lock = redis.Redis.from_url(get_settings().redis_url).lock(f"ruleslock:{user_id}", timeout=3600, blocking=False)
+    if not lock.acquire():
+        if everything:  # the user asked for this run: try again soon instead of dropping it
+            raise self.retry(countdown=30)
+        return 0
+    try:
+        return asyncio.run(_with_db(lambda db: _apply_rules(db, uuid.UUID(user_id), everything)))
+    finally:
+        try:
+            lock.release()
+        except redis.exceptions.LockError:
+            pass
+
+
+async def _rule_user_ids(db: Any) -> list[str]:
+    rows = await db.execute(select(MailRule.user_id).distinct())
+    return [str(r[0]) for r in rows]
+
+
+@celery_app.task
+def apply_rules_for_everyone() -> int:
+    """Every minute: users whose app is closed still get their mail sorted."""
+    ids = asyncio.run(_with_db(_rule_user_ids))
+    for user_id in ids:
+        apply_rules.delay(user_id)
+    return len(ids)

@@ -218,6 +218,32 @@ class Contact(UUIDPk, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class MailRule(UUIDPk, Base):
+    """An inbox rule (Outlook-style): when a new message matches the conditions, do the actions. Applied by the
+    worker (app.services.rules); nothing about the mail server changes."""
+    __tablename__ = "mail_rules"
+    __table_args__ = (Index("ix_mail_rules_user_position", "user_id", "position"),)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(100))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    match_any: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # any / all conditions
+    stop: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # no later rule runs
+    conditions: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    actions: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class RuleCursor(Base):
+    """How far into the Inbox the rules have run, so each message is handled once."""
+    __tablename__ = "rule_cursors"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    uidvalidity: Mapped[int] = mapped_column(BigInteger)
+    last_uid: Mapped[int] = mapped_column(BigInteger)
+
+
 class Invite(UUIDPk, Base):
     """Retired: invite-based sign-up was removed (admins create accounts). The table is kept until a migration
     drops it, so existing rows are not lost by accident."""

@@ -1,8 +1,10 @@
 import uuid
 from collections.abc import Sequence
 
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import rate_limit
 from app.core.errors import AppError, Conflict, NotFound
 from app.core.security import verify_password
 from app.db.base import utcnow
@@ -20,8 +22,8 @@ NULLABLE_PROFILE_FIELDS = {"display_name", "signature_html"}
 
 
 class UserService:
-    def __init__(self, db: AsyncSession, jobs: JobQueue) -> None:
-        self.db, self.jobs = db, jobs
+    def __init__(self, db: AsyncSession, jobs: JobQueue, redis: Redis) -> None:
+        self.db, self.jobs, self.redis = db, jobs, redis
         self.users = UserRepository(db)
         self.sessions = SessionRepository(db)
         self.audit = AuditRepository(db)
@@ -41,6 +43,7 @@ class UserService:
         return user
 
     async def delete_me(self, user: User, password: str, client: Client) -> None:
+        await rate_limit.hit(self.redis, f"chpw:user:{user.id}", 5, 900)  # the same guesses budget as changing it
         if not verify_password(password, user.password_hash):
             raise AppError("Your password is incorrect.", code="invalid_credentials")
         if user.mailbox_preexisting:  # deleting would lock them out of this app for good while the mailbox lives on

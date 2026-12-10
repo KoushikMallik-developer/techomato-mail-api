@@ -145,6 +145,13 @@ async def test_daily_limit(client: AsyncClient, mailbox: str) -> None:
     assert (await client.get("/api/v1/mail/limits")).json()["sent_today"] == 1  # the refused send isn't counted
 
 
+async def test_a_limit_of_zero_blocks_outside_mail(client: AsyncClient, mailbox: str) -> None:
+    await set_user(mailbox, daily_send_limit=0)
+    assert (await client.get("/api/v1/mail/limits")).json()["daily_limit"] == 0
+    r = await send(client, to=[{"email": "a@example.org"}])
+    assert r.status_code == 429 and r.json()["error"]["code"] == "daily_limit"
+
+
 async def test_a_failed_send_gives_back_its_quota(client: AsyncClient, mailbox: str,
                                                   monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(*_a: object) -> None:

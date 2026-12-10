@@ -92,6 +92,13 @@ async def test_delete_account(client: AsyncClient, outbox: FakeOutbox) -> None:
     r = await client.request("DELETE", "/api/v1/users/me", headers={"X-CSRF-Token": csrf},
                              json={"password": "wrong-pass-1"})
     assert r.status_code == 400
+    for _ in range(4):  # five wrong guesses in all, as for changing the password
+        await client.request("DELETE", "/api/v1/users/me", headers={"X-CSRF-Token": csrf},
+                             json={"password": "wrong-pass-1"})
+    r = await client.request("DELETE", "/api/v1/users/me", headers={"X-CSRF-Token": csrf}, json={"password": PASSWORD})
+    assert r.status_code == 429  # the guessing budget is spent, even for the right password
+    from app.api.deps import get_redis  # noqa: PLC0415
+    await get_redis().flushdb()
     r = await client.request("DELETE", "/api/v1/users/me", headers={"X-CSRF-Token": csrf},
                              json={"password": PASSWORD})
     assert r.status_code == 204

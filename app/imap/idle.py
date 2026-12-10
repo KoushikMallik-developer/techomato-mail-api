@@ -50,13 +50,20 @@ class _Watcher(threading.Thread):
                 self._stop.wait(backoff)
                 backoff = min(backoff * 2, 300)
 
-    def _changed(self) -> None:
+    def _changed(self, new_mail: bool) -> None:
         # shortcut: at most one event per second; the browser refetches anyway. Upgrade to a trailing-edge
         # debounce if bursts ever leave the list stale.
         now = time.monotonic()
         if now - self._last_publish >= 1:
             self._last_publish = now
             publish(self.user_id, {"type": "mailbox_changed", "folder": "INBOX"})
+        if new_mail:  # reading, starring or deleting is not new mail: only an arrival can need sorting
+            from app.worker.tasks import apply_rules  # noqa: PLC0415 - the worker imports this module's package
+
+            try:
+                apply_rules.delay(str(self.user_id))  # a no-op for users without rules; the lock stops pile-ups
+            except Exception:  # noqa: BLE001 - the once-a-minute run catches up
+                log.info("could not queue the rules run")
 
     def _session(self) -> None:
         conn = master_login(get_settings(), self.email)
@@ -81,7 +88,7 @@ class _Watcher(threading.Thread):
                         if line.startswith(tag):
                             break  # IDLE ended by our DONE: issue a fresh one
                         if line.startswith(b"* ") and any(c in line.upper() for c in _CHANGES):
-                            self._changed()
+                            self._changed(b" EXISTS" in line.upper())
                 finally:
                     renew.cancel()
         finally:

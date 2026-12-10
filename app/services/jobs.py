@@ -8,6 +8,7 @@ class JobQueue(Protocol):
     def disable_mailbox(self, user_id: uuid.UUID) -> None: ...
     def enable_mailbox(self, user_id: uuid.UUID) -> None: ...
     def submit_message(self, message_id: uuid.UUID, delay: int) -> None: ...
+    def run_rules(self, user_id: uuid.UUID) -> None: ...
 
 
 class CeleryJobs:
@@ -37,6 +38,11 @@ class CeleryJobs:
         from app.worker.tasks import submit_message
 
         submit_message.apply_async((str(message_id),), countdown=delay)
+
+    def run_rules(self, user_id: uuid.UUID) -> None:
+        from app.worker.tasks import apply_rules
+
+        apply_rules.delay(str(user_id), True)
 
 
 def get_jobs() -> JobQueue:
