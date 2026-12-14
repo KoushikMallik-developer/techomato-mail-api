@@ -13,11 +13,14 @@ from httpx import AsyncClient
 from sqlalchemy import update
 
 from app.core.config import get_settings
+from app.core.errors import AppError
 from app.db.base import utcnow
 from app.db.session import SessionLocal
+from app.imap.message import _INLINE_BUDGET
 from app.models import OutgoingMessage, User
+from app.schemas.compose import ComposeIn
 from app.services import mail as imap_ops
-from app.services.compose import ComposeService
+from app.services.compose import ComposeService, pasted_images
 from app.worker.tasks import LOST_SEND_AFTER, _file_sent_copy, _lost_send_ids, _submit, _unsure_sends, _with_db
 from tests.conftest import FakeJobs
 from tests.test_mail import append, make, page
@@ -99,6 +102,38 @@ async def test_send_goes_through_smtp_and_files_sent_copy(client: AsyncClient, m
 
     r = await client.get(f"/api/v1/mail/outbox/{out['id']}")
     assert r.json()["status"] == "accepted" and r.json()["sent_at"]
+
+
+async def test_a_pasted_picture_is_sent_inline_and_shows_again(client: AsyncClient, mailbox: str) -> None:
+    pixel = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwC"
+             "AAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+    r = await send(client, subject="Picture", html=f'<p>Look</p><img src="{pixel}">')
+    assert r.status_code == 202, r.text
+    async with SessionLocal() as db:
+        raw = (await db.get(OutgoingMessage, uuid.UUID(r.json()["id"]))).raw
+    assert b"multipart/related" in raw and b"Content-ID:" in raw and b'src="data:' not in raw
+    await run_worker(r.json()["id"])
+    [sent] = (await page(client, "Sent"))["messages"]
+    detail = (await client.get(f"/api/v1/mail/messages/{sent['uid']}", params={"folder": "Sent"})).json()
+    assert pixel in detail["html"] and detail["attachments"] == []
+    r = await send(client, html='<img src="data:image/png;base64,AAAA">' * 101)  # one logo, many times
+    async with SessionLocal() as db:
+        raw = (await db.get(OutgoingMessage, uuid.UUID(r.json()["id"]))).raw
+    assert raw.count(b"Content-ID:") == 1
+    distinct = "".join(f'<img src="data:image/png;base64,{n:04}">' for n in range(101))
+    used = (await client.get("/api/v1/mail/limits")).json()["sent_today"]
+    r = await send(client, html=distinct, to=[{"name": "", "email": "eve@gmail.com"}])
+    assert r.json()["error"]["code"] == "too_many_pictures", r.text
+    assert (await client.get("/api/v1/mail/limits")).json()["sent_today"] == used  # refused: not counted
+
+
+def test_pictures_that_save_load_again_and_can_be_quoted() -> None:
+    longest = next(m.max_length for m in ComposeIn.model_fields["html"].metadata if hasattr(m, "max_length"))
+    assert longest > _INLINE_BUDGET * 4 // 3  # a reply quoting everything the reader showed fits
+    over_half = "A" * (_INLINE_BUDGET * 2 // 3 + 4)
+    with pytest.raises(AppError) as refused:  # the reader would not load both, so neither is saved
+        pasted_images(f'<img src="data:image/png;base64,{over_half}">' * 2, "example.org")
+    assert refused.value.code == "pictures_too_large"
 
 
 async def test_from_cannot_be_chosen_by_the_client(client: AsyncClient, mailbox: str) -> None:

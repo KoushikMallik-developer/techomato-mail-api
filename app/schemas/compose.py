@@ -30,7 +30,7 @@ class ComposeIn(BaseModel):
     cc: list[Recipient] = Field(default=[], max_length=500)
     bcc: list[Recipient] = Field(default=[], max_length=500)
     subject: Annotated[str, StringConstraints(max_length=255, pattern=r"^[^\r\n]*$")] = ""
-    html: str = Field("", max_length=2_000_000)
+    html: str = Field("", max_length=9_000_000)  # holds _INLINE_BUDGET of pictures as base64, plus the text
     uploads: list[uuid.UUID] = Field(default=[], max_length=25)
     forward_attachments: list[AttachmentRef] = Field(default=[], max_length=25)
     in_reply_to: OneLine | None = None

@@ -1,6 +1,8 @@
 """Composing: drafts, attachments, and queueing sends. The path is always API → Postfix → Brevo; the
 actual SMTP submission happens in the worker (app.worker.tasks.submit_message) after the undo window."""
 
+import asyncio
+import binascii
 import html as htmllib
 import mimetypes
 import re
@@ -19,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.errors import AppError, Conflict, Forbidden, NotFound, RateLimited
-from app.imap.message import sanitize_html
+from app.imap.message import _INLINE_BUDGET, sanitize_html
 from app.models import Contact, OutgoingMessage, SendStatus, Upload, User
 from app.provisioning.directory import MailboxDirectory
 from app.schemas.compose import ComposeIn, DraftOut, Recipient
@@ -54,6 +56,38 @@ def html_to_text(html: str) -> str:
     html = re.sub(r"(?i)<br\s*/?>|</(p|div|li|tr|h[1-6]|blockquote)>", "\n", html)
     text = htmllib.unescape(nh3.clean(html, tags=set()))
     return re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
+
+
+MAX_PICTURES = 100
+_PASTED = re.compile(r'(?<=src=")data:image/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/=]+)(?=")')
+
+
+def pasted_images(html: str, domain: str) -> tuple[str, dict[str, tuple[str, bytes]]]:
+    """Gmail and Outlook don't show data: images: each becomes a cid: reference plus the bytes to attach for it."""
+    images: dict[str, tuple[str, bytes]] = {}
+    cids: dict[str, str] = {}  # a logo quoted all down a long thread travels once
+    total = 0
+
+    def swap(m: re.Match[str]) -> str:
+        nonlocal total
+        total += len(m.group(2)) * 3 // 4 - m.group(2)[-2:].count("=")  # every copy: the reader loads each
+        if total > _INLINE_BUDGET:
+            raise AppError(f"A message can show at most {_INLINE_BUDGET >> 20} MB of pictures. "
+                           "Attach the rest as files.", code="pictures_too_large")
+        if cid := cids.get(m.group(0)):
+            return f"cid:{cid}"
+        if len(images) == MAX_PICTURES:  # each one is a MIME part and a search of the whole message
+            raise AppError(f"A message can show at most {MAX_PICTURES} pictures. Attach the rest as files.",
+                           code="too_many_pictures")
+        try:
+            blob = binascii.a2b_base64(m.group(2))
+        except binascii.Error:
+            return m.group(0)  # not an image after all: the sanitiser drops it
+        cid = cids[m.group(0)] = make_msgid(domain=domain)[1:-1]
+        images[cid] = (m.group(1), blob)
+        return f"cid:{cid}"
+
+    return _PASTED.sub(swap, html), images
 
 
 def clean_filename(name: str) -> str:
@@ -147,9 +181,14 @@ class ComposeService:
             msg["In-Reply-To"] = data.in_reply_to
             msg["References"] = f"{data.references or ''} {data.in_reply_to}".strip()
         msg["User-Agent"] = "Techomato Email"
-        body = sanitize_html(data.html)
+        html, images = pasted_images(data.html, self.settings.mail_domain)
+        body = sanitize_html(html)
         msg.set_content(html_to_text(body))
         msg.add_alternative(f"<!doctype html><html><body>{body}</body></html>", subtype="html")
+        page = msg.get_payload()[1]
+        for cid, (subtype, blob) in images.items():
+            if f"cid:{cid}" in body:
+                page.add_related(blob, maintype="image", subtype=subtype, cid=f"<{cid}>", disposition="inline")
         for filename, ctype, blob in attachments:
             maintype, _, subtype = ctype.partition("/")
             msg.add_attachment(blob, maintype=maintype, subtype=subtype or "octet-stream", filename=filename)
@@ -158,7 +197,9 @@ class ComposeService:
     # ---------- drafts ----------
 
     async def save_draft(self, data: ComposeIn) -> DraftOut:
-        raw = self.build(data, await self._attachments(data), include_bcc=True).as_bytes()
+        attachments = await self._attachments(data)
+        # In a thread: encoding big pictures and files would otherwise stall everyone else's requests.
+        raw = await asyncio.to_thread(lambda: self.build(data, attachments, include_bcc=True).as_bytes())
 
         def op(conn: Any) -> DraftOut:
             drafts = imap_ops.role_folder(conn, "drafts") or "Drafts"
@@ -200,6 +241,10 @@ class ComposeService:
             raise AppError(f"A message can have at most {self.settings.max_recipients} recipients.",
                            code="too_many_recipients")
         attachments = await self._attachments(data)
+        # Built before counting, so a refused message doesn't use up the daily limit.
+        # Bcc never goes into the delivered headers
+        msg = await asyncio.to_thread(self.build, data, attachments, include_bcc=False)
+        raw = await asyncio.to_thread(msg.as_bytes)
         outside = await self._outside(recipients)
         if outside:  # mail to our own mailboxes never counts, so it is unlimited
             custom = self.user.daily_send_limit  # 0 is a real limit: it blocks outside mail
@@ -212,9 +257,8 @@ class ComposeService:
                 raise RateLimited(f"You've reached today's limit of {limit} recipients at other domains. "
                                   f"Mail to colleagues' mailboxes is unlimited. Try again tomorrow.",
                                   code="daily_limit")
-        msg = self.build(data, attachments, include_bcc=False)  # Bcc never goes into the delivered headers
         row = OutgoingMessage(
-            user_id=self.user.id, status=SendStatus.QUEUED, raw=msg.as_bytes(), sender=self.user.email,
+            user_id=self.user.id, status=SendStatus.QUEUED, raw=raw, sender=self.user.email,
             recipients=recipients, subject=data.subject[:255], message_id=msg["Message-ID"],
             send_after=datetime.now(UTC) + timedelta(seconds=self.settings.undo_send_seconds),
             meta={"counted": outside, "bcc": [r.email for r in data.bcc],

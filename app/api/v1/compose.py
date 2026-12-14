@@ -26,8 +26,9 @@ MESSAGE_SLOTS = asyncio.Semaphore(2)
 
 
 def _gate(body: ComposeIn) -> contextlib.AbstractAsyncContextManager:
-    """Only messages with files are big; text-only drafts and sends must not queue behind them."""
-    return MESSAGE_SLOTS if body.uploads or body.forward_attachments else contextlib.nullcontext()
+    """Only messages with files or pasted images are big; text-only drafts and sends must not queue behind them."""
+    big = body.uploads or body.forward_attachments or len(body.html) > 500_000
+    return MESSAGE_SLOTS if big else contextlib.nullcontext()
 
 
 def get_compose(p: PrincipalDep, mail: Mail, db: DB, redis: RedisDep, settings: SettingsDep,

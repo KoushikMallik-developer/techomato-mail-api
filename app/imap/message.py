@@ -34,7 +34,9 @@ _ATTRS = {tag: set(_COMMON) for tag in _TAGS} | {
     "li": _COMMON | {"value"},
 }
 _INLINE_IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
-_INLINE_BUDGET = 5 * 1024 * 1024  # bytes of cid: images inlined as data: URIs per message
+# Bytes of cid: images inlined as data: URIs per message. Must cover all that ComposeIn.html can hold,
+# or reopening a draft loses pictures.
+_INLINE_BUDGET = 6 * 1024 * 1024
 _REMOTE = re.compile(r"""(?:\b(?:src|background)\s*=\s*["']?\s*|url\(\s*["']?\s*)(?:https?:)?//""", re.I)
 _URL = re.compile(r"""https?://[^\s<>"']+[^\s<>"'.,;:!?)\]]""")
 
